@@ -1,0 +1,11 @@
+{
+  "id": "kls-living-eyes",
+  "name": "KLS Living Eyes (Glass Eyeballs, Saccadic Gaze & Blinking)",
+  "apiVersion": 2,
+  "entry": "KlsLivingEyes.LivingEyesEntry",
+  "assemblies": [
+    "Meitou.Tests.dll"
+  ],
+  "version": "0.4.4",
+  "gameVersion": ">=0.26.0 <0.28.0"
+}

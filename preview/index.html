@@ -1,0 +1,1337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>KLS Living Eyes - Interactive 3D Preview</title>
+<style>
+  :root {
+    --bg: #0c0f14;
+    --panel: #131822;
+    --panel2: #19202d;
+    --border: #263042;
+    --text: #e6edf7;
+    --muted: #8c9bb3;
+    --accent: #38bdf8;
+    --accent2: #f59e0b;
+    --good: #22c55e;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; }
+  .app { display: grid; grid-template-columns: 1fr 370px; height: 100vh; width: 100vw; }
+  .stage { position: relative; background: radial-gradient(circle at 50% 42%, #1d2533 0%, #0b0e14 82%); overflow: hidden; }
+  canvas#gl { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas#gl:active { cursor: grabbing; }
+
+  .topbar {
+    position: absolute; top: 14px; left: 16px; right: 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    pointer-events: none;
+  }
+  .topbar > * { pointer-events: auto; }
+  .brand {
+    background: rgba(15, 20, 29, 0.84); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .brand h1 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: 0.4px; }
+  .brand .tag { font-size: 11px; color: var(--accent); background: rgba(56,189,248,0.12); padding: 2px 7px; border-radius: 99px; font-weight: 600; }
+
+  .compare-toggle {
+    display: flex; background: rgba(15, 20, 29, 0.88); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 4px;
+  }
+  .compare-toggle button {
+    border: 0; background: transparent; color: var(--muted); font-weight: 600; font-size: 12px;
+    padding: 7px 14px; border-radius: 7px; cursor: pointer; transition: 0.15s;
+  }
+  .compare-toggle button.active-after { background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; box-shadow: 0 0 14px rgba(56,189,248,0.35); }
+  .compare-toggle button.active-before { background: #334155; color: #fff; }
+
+  .hud-bottom {
+    position: absolute; bottom: 14px; left: 16px; right: 16px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    pointer-events: none;
+  }
+  .hud-bottom > * { pointer-events: auto; }
+  .actions {
+    display: flex; gap: 7px; flex-wrap: wrap;
+    background: rgba(15, 20, 29, 0.84); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px; padding: 7px;
+  }
+  .btn {
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 7px; cursor: pointer; transition: 0.14s;
+  }
+  .btn:hover { border-color: var(--accent); color: #fff; }
+  .btn.active { background: #1e3a5f; border-color: var(--accent); color: #fff; }
+  .btn.warn.active { background: #5c2b14; border-color: var(--accent2); color: #fde68a; }
+
+  .telemetry {
+    background: rgba(15, 20, 29, 0.84); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px;
+    font-family: Consolas, "Cascadia Mono", monospace; font-size: 11px; color: var(--muted);
+    line-height: 1.5; text-align: right; min-width: 225px;
+  }
+  .telemetry b { color: var(--text); font-weight: 600; }
+  .hint {
+    position: absolute; bottom: 64px; left: 18px; font-size: 11px; color: rgba(200,215,235,0.65);
+    pointer-events: none;
+  }
+
+  .sidebar {
+    background: var(--panel); border-left: 1px solid var(--border);
+    overflow-y: auto; padding: 14px 15px 22px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .section {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .section-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.9px;
+    color: var(--muted); display: flex; justify-content: space-between; align-items: center;
+  }
+  select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 10px; font-size: 13px; font-weight: 600; outline: none; cursor: pointer;
+  }
+  select:focus { border-color: var(--accent); }
+  .race-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+  .race-pills button {
+    font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--muted); cursor: pointer; font-weight: 600;
+  }
+  .race-pills button.active { background: #172a42; border-color: var(--accent); color: #e0f2fe; }
+  .note-box { font-size: 12px; line-height: 1.45; color: #b9c7dc; background: rgba(12,15,20,0.55); border-radius: 7px; padding: 8px 10px; border: 1px solid #222c3c; }
+
+  .row-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  .row-btns .btn { flex: 1; text-align: center; padding: 5px 6px; font-size: 11px; }
+
+  .slider-row { display: flex; flex-direction: column; gap: 3px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; }
+  .slider-head span:last-child { font-family: Consolas, monospace; color: var(--accent); font-size: 11px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 5px; }
+
+  /* Zoomed Before/After Wipe Inspector */
+  .wipe-wrap {
+    position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden;
+    border: 1px solid var(--border); background: #090b10; cursor: ew-resize;
+  }
+  .wipe-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .wipe-line {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent);
+    box-shadow: 0 0 8px rgba(56,189,248,0.8); pointer-events: none;
+  }
+  .wipe-badge {
+    position: absolute; top: 7px; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+    background: rgba(12,15,20,0.78); border: 1px solid rgba(255,255,255,0.14); pointer-events: none;
+  }
+  .wipe-badge.left { left: 7px; color: #cbd5e1; }
+  .wipe-badge.right { right: 7px; color: #7dd3fc; }
+  .loading-overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(12,15,20,0.75); font-size: 14px; font-weight: 600; color: var(--accent);
+    z-index: 20; transition: opacity 0.2s;
+  }
+  .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <canvas id="gl"></canvas>
+    <div id="loading" class="loading-overlay">Loading Kenshi 3D head mesh & textures...</div>
+
+    <div class="topbar">
+      <div class="brand">
+        <h1>KLS Living Eyes</h1>
+        <span class="tag">v0.1.0 Real 3D Preview</span>
+      </div>
+      <div class="compare-toggle">
+        <button id="btnBefore" title="Hotkey: B">BEFORE (Original)</button>
+        <button id="btnAfter" class="active-after" title="Hotkey: B">AFTER (Living Eyes Glass + Rig)</button>
+      </div>
+    </div>
+
+    <div class="hint">Drag to orbit &bull; Scroll to zoom into iris &bull; Move cursor to make eyes track you &bull; Space = Blink &bull; B = Before/After</div>
+
+    <div class="hud-bottom">
+      <div class="actions">
+        <button class="btn" id="btnBlink">Blink Now (Space)</button>
+        <button class="btn" id="btnDoubleBlink">Double Blink</button>
+        <button class="btn warn" id="btnKO">KO / Close Eyes</button>
+        <button class="btn" id="btnZoomEye">Close-Up Eyes</button>
+        <button class="btn" id="btnResetCam">Reset View</button>
+      </div>
+      <div class="telemetry" id="telemetry">
+        <div>Mode: <b id="tMode">AFTER</b> &bull; <b id="tFps">60</b> FPS</div>
+        <div>Gaze L/R: <b id="tYaw">0.0&deg; / 0.0&deg;</b> &bull; Pitch: <b id="tPitch">0.0&deg;</b></div>
+        <div>Blink: <b id="tBlink">0%</b> &bull; Rig: <b id="tRig">-</b></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="section">
+      <div class="section-title"><span>Race & Variant</span><span id="raceCount">21 Presets</span></div>
+      <select id="presetSelect"></select>
+      <div class="race-pills" id="quickPicks">
+        <button data-pick="human_m_v1">Human M</button>
+        <button data-pick="scorch_m">Scorchlander</button>
+        <button data-pick="shek_f_v1">Shek F (Fix)</button>
+        <button data-pick="hiver_beep">Beep</button>
+        <button data-pick="hiver_fogman">Fogman</button>
+        <button data-pick="hiver_soldier">Hammerhead</button>
+        <button data-pick="fishman">Fishman</button>
+        <button data-pick="robot_v2">Skeleton</button>
+      </div>
+      <div class="note-box" id="raceNote">Loading...</div>
+    </div>
+
+    <div class="section">
+      <div class="section-title"><span>Eye Conditions & Quirks (Have Fun!)</span><button class="btn" id="btnResetQuirks" style="padding:2px 7px;font-size:10px;">Clear All</button></div>
+      <div class="race-pills" id="quirkPicks">
+        <button data-q="normal" class="active">Normal</button>
+        <button data-q="high">High / Baked</button>
+        <button data-q="bloodshot">Full Bloodshot</button>
+        <button data-q="lazy_l">Lazy Left</button>
+        <button data-q="lazy_r">Lazy Right</button>
+        <button data-q="wander">Wandering Lazy</button>
+        <button data-q="crossed">Cross-Eyed</button>
+        <button data-q="walleyed">Wall-Eyed</button>
+        <button data-q="concussed">Concussed</button>
+        <button data-q="drunk">Drunk / Grog</button>
+        <button data-q="ptosis">Droopy Lid</button>
+        <button data-q="twitch">Eye Twitch</button>
+        <button data-q="maniac">Tweaked Maniac</button>
+        <button data-q="blind_l">Blind Cataract L</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Red-Eye / Bloodshot Veins</span><span id="valRed">0%</span></div>
+        <input id="slRed" type="range" min="0" max="1" value="0" step="0.02" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Cross-Eyed &harr; Wall-Eyed</span><span id="valCross">0&deg;</span></div>
+        <input id="slCross" type="range" min="-24" max="28" value="0" step="0.5" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Lazy Eye Drift (L / R)</span><span id="valLazy">0&deg;</span></div>
+        <input id="slLazy" type="range" min="-28" max="28" value="0" step="0.5" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Vertical Skew (Concussed)</span><span id="valSkew">0&deg;</span></div>
+        <input id="slSkew" type="range" min="-16" max="16" value="0" step="0.5" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Droopy Lids (Both / High)</span><span id="valDroop">0%</span></div>
+        <input id="slDroop" type="range" min="-0.25" max="0.72" value="0" step="0.02" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>One-Eye Ptosis (L &harr; R)</span><span id="valPtosis">0%</span></div>
+        <input id="slPtosis" type="range" min="-0.75" max="0.75" value="0" step="0.02" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Pupil Size (Pinpoint &harr; Dilated)</span><span id="valPupil">0%</span></div>
+        <input id="slPupil" type="range" min="-0.55" max="0.75" value="0" step="0.02" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Blind Cataract / Jaundice</span><span id="valCat">0% / 0%</span></div>
+        <div style="display:flex;gap:6px;">
+          <input id="slCat" type="range" min="0" max="1" value="0" step="0.02" title="Left-eye milky cataract" />
+          <input id="slJaun" type="range" min="0" max="1" value="0" step="0.02" title="Yellow wasteland jaundice" />
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title"><span>Lighting & Time of Day</span></div>
+      <div class="row-btns" id="lightBtns">
+        <button class="btn active" data-light="noon">Noon</button>
+        <button class="btn" data-light="sunset">Sunset</button>
+        <button class="btn" data-light="night">Night</button>
+        <button class="btn" data-light="bar">Bar Lamp</button>
+        <button class="btn" data-light="studio">Studio</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Sun / Light Azimuth</span><span id="valSun">-32&deg;</span></div>
+        <input id="slSun" type="range" min="-140" max="140" value="-32" step="1" />
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title"><span>Live Gaze, Blink & Glass Tuning</span></div>
+      <div class="row-btns" id="trackBtns">
+        <button class="btn active" data-track="mouse">Mouse Track</button>
+        <button class="btn" data-track="auto">Auto Scan</button>
+        <button class="btn" data-track="center">Center</button>
+      </div>
+      <div class="row-btns" id="presetBtns">
+        <button class="btn" data-p="subtle">Subtle</button>
+        <button class="btn active" data-p="realistic">Realistic</button>
+        <button class="btn" data-p="expressive">Expressive</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Glass Cornea & Catchlight</span><span id="valGlass">1.00x</span></div>
+        <input id="slGlass" type="range" min="0" max="2" value="1.0" step="0.05" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Gaze Range</span><span id="valGaze">1.00x</span></div>
+        <input id="slGaze" type="range" min="0" max="1.6" value="1.0" step="0.05" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Manual Blink Override</span><span id="valManualBlink">Auto</span></div>
+        <input id="slManualBlink" type="range" min="0" max="1" value="0" step="0.01" />
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">
+        <span>Zoomed Eye Texture Wipe</span>
+        <div class="row-btns" style="gap:4px;">
+          <button class="btn active" id="wipeRgb" style="padding:2px 7px;">RGB</button>
+          <button class="btn" id="wipeAlpha" style="padding:2px 7px;">Gloss Alpha</button>
+        </div>
+      </div>
+      <div class="wipe-wrap" id="wipeWrap">
+        <canvas id="wipeCanvas" width="384" height="384"></canvas>
+        <div class="wipe-line" id="wipeLine" style="left:50%;"></div>
+        <div class="wipe-badge left">BEFORE</div>
+        <div class="wipe-badge right">AFTER</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const glCanvas = document.getElementById('gl');
+  const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+  if (!gl) { alert('WebGL2 is required to run this 3D preview.'); return; }
+
+  // --- GLSL 300 ES Shaders (Exact port of LivingEyesMath.cs + LivingEyesShaderHook.cs!) ---
+  const VS_SRC = `#version 300 es
+  precision highp float;
+  layout(location = 0) in vec3 aPos;
+  layout(location = 1) in vec3 aNormal;
+  layout(location = 2) in vec3 aTangent;
+  layout(location = 3) in vec2 aUv;
+  layout(location = 4) in float aPart;
+  layout(location = 5) in float aUpW;
+  layout(location = 6) in float aLowW;
+
+  uniform mat4 uViewProj;
+  uniform vec3 uLeftCenter;
+  uniform vec3 uRightCenter;
+  uniform float uYawL;
+  uniform float uYawR;
+  uniform float uPitchL;
+  uniform float uPitchR;
+  uniform float uUpperAngleL;
+  uniform float uUpperAngleR;
+  uniform float uLowerAngleL;
+  uniform float uLowerAngleR;
+  uniform float uBlinkZL;
+  uniform float uBlinkZR;
+  uniform float uAnimOn;
+
+  out vec3 vWorldPos;
+  out vec3 vNormal;
+  out vec3 vTangent;
+  out vec2 vUv;
+  out float vIsEye;
+  out float vEyeSide;     // +1 left eye, -1 right eye, 0 skin
+  out vec3 vEyeLocalDir;  // unit direction from eye sphere center (for procedural veins, pupil dilation, cataract!)
+
+  vec3 rotXY(vec3 d, float yaw, float pitch) {
+    float cp = cos(pitch), sp = sin(pitch);
+    vec3 p1 = vec3(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
+    float cy = cos(yaw), sy = sin(yaw);
+    return vec3(p1.x * cy + p1.z * sy, p1.y, -p1.x * sy + p1.z * cy);
+  }
+
+  void main() {
+    vec3 p = aPos;
+    vec3 n = aNormal;
+    vec3 t = aTangent;
+    vIsEye = step(0.5, aPart);
+    vEyeSide = aPart > 1.5 ? -1.0 : (aPart > 0.5 ? 1.0 : 0.0);
+    vec3 rawEyeCenter = (aPart > 1.5) ? uRightCenter : uLeftCenter;
+    vEyeLocalDir = normalize(aPos - rawEyeCenter + vec3(0.0, 0.0, 1e-4));
+
+    if (uAnimOn > 0.5) {
+      if (aPart > 0.5 && aPart < 1.5) {
+        // Left eyeball dome (+X): independent yaw & pitch around LeftEyeCenter!
+        p = uLeftCenter + rotXY(aPos - uLeftCenter, uYawL, uPitchL);
+        n = rotXY(aNormal, uYawL, uPitchL);
+        t = rotXY(aTangent, uYawL, uPitchL);
+      } else if (aPart > 1.5) {
+        // Right eyeball dome (-X): independent yaw & pitch around RightEyeCenter!
+        p = uRightCenter + rotXY(aPos - uRightCenter, uYawR, uPitchR);
+        n = rotXY(aNormal, uYawR, uPitchR);
+        t = rotXY(aTangent, uYawR, uPitchR);
+      } else {
+        // Independent Left vs Right concentric curved eyelids (supports winking, ptosis, eye twitch!)
+        float midX = 0.5 * (uLeftCenter.x + uRightCenter.x);
+        float isLeft = smoothstep(midX - 0.06, midX + 0.06, aPos.x);
+        vec3 lidPivot = mix(uRightCenter, uLeftCenter, isLeft);
+        float upA = mix(uUpperAngleR, uUpperAngleL, isLeft);
+        float lowA = mix(uLowerAngleR, uLowerAngleL, isLeft);
+        float bz = mix(uBlinkZR, uBlinkZL, isLeft);
+        if (aUpW > 0.001) {
+          vec3 pRot = lidPivot + rotXY(aPos - lidPivot, 0.0, upA) + vec3(0.0, 0.0, bz);
+          vec3 nRot = rotXY(aNormal, 0.0, upA);
+          p = mix(p, pRot, aUpW);
+          n = normalize(mix(n, nRot, aUpW));
+        }
+        if (aLowW > 0.001) {
+          vec3 pRot = lidPivot + rotXY(aPos - lidPivot, 0.0, lowA) + vec3(0.0, 0.0, bz * 0.35);
+          vec3 nRot = rotXY(aNormal, 0.0, lowA);
+          p = mix(p, pRot, aLowW);
+          n = normalize(mix(n, nRot, aLowW));
+        }
+      }
+    }
+
+    vWorldPos = p;
+    vNormal = normalize(n);
+    vTangent = normalize(t);
+    vUv = aUv;
+    gl_Position = uViewProj * vec4(p, 1.0);
+  }`;
+
+  const FS_SRC = `#version 300 es
+  precision highp float;
+  in vec3 vWorldPos;
+  in vec3 vNormal;
+  in vec3 vTangent;
+  in vec2 vUv;
+  in float vIsEye;
+  in float vEyeSide;
+  in vec3 vEyeLocalDir;
+
+  uniform sampler2D uDiff;
+  uniform sampler2D uNorm;
+  uniform sampler2D uMask;
+  uniform float uHasMask;
+  uniform float uIsRobot;
+  uniform float uAfterMode;
+  uniform float uGlassGain;
+  uniform float uBloodshot;
+  uniform float uHighMode;
+  uniform float uPupilScale;
+  uniform float uCataractL;
+  uniform float uJaundice;
+  uniform vec3 uSkinTint;
+  uniform vec3 uCamPos;
+  uniform vec3 uLightDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyHoriz;
+  uniform vec3 uGroundBounce;
+  uniform float uAmbientGain;
+
+  out vec4 fragColor;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  void main() {
+    vec4 dTex = texture(uDiff, vUv);
+    vec4 nTex = texture(uNorm, vUv);
+    vec4 mTex = uHasMask > 0.5 ? texture(uMask, vUv) : vec4(0.0);
+
+    vec3 albedo = pow(dTex.rgb, vec3(2.2));
+    float gloss = dTex.a;
+    float toneMask = mTex.r;
+    float eyeGlowMask = mTex.g;
+
+    // Kenshi skin-tone formula: body.rgb *= 1.0 - skintone * mask.r
+    if (uIsRobot < 0.5) {
+      albedo *= pow(max(vec3(0.02), 1.0 - uSkinTint * toneMask), vec3(1.6));
+    }
+
+    // Dynamic Eye Conditions on organic eyeball domes (Bloodshot / High Red-Eye / Pupil Dilation / Cataract / Jaundice!)
+    if (uAfterMode > 0.5 && uIsRobot < 0.5 && vIsEye > 0.5) {
+      vec3 ed = normalize(vEyeLocalDir);
+      // Angular distance from front optical axis (+Z) of the eyeball dome!
+      float angR = length(ed.xy);
+      float angTheta = atan(ed.y, ed.x);
+
+      // 1. Dynamic Pupil Dilation / Constriction (smoothly enlarges or shrinks the dark pupil center)
+      float pupilR = mix(0.20, 0.36, clamp(uPupilScale * 0.5 + 0.5, 0.0, 1.0));
+      if (uPupilScale > 0.02) {
+        float dilMask = 1.0 - smoothstep(pupilR * 0.72, pupilR * 1.12, angR);
+        albedo = mix(albedo, vec3(0.002, 0.002, 0.003), dilMask * clamp(uPupilScale * 1.25, 0.0, 0.96));
+      } else if (uPupilScale < -0.02) {
+        // Pinpoint manic pupil: brighten outer ring of pupil back toward iris stroma!
+        float pinRing = smoothstep(0.08, 0.14, angR) * (1.0 - smoothstep(0.22, 0.30, angR));
+        vec3 irisHint = max(albedo * 4.5, vec3(0.18, 0.22, 0.24));
+        albedo = mix(albedo, irisHint, pinRing * clamp(-uPupilScale * 1.4, 0.0, 0.85));
+      }
+
+      // 2. Sclera mask (outside iris limbus ~0.46 rad from optical axis, where whites of eye live)
+      float scleraZone = smoothstep(0.42, 0.56, angR);
+      float lum = dot(albedo, vec3(0.299, 0.587, 0.114));
+      float isLightSclera = smoothstep(0.06, 0.24, lum) * scleraZone;
+
+      // 3. Wasteland Jaundice (yellowed sclera)
+      if (uJaundice > 0.01) {
+        vec3 jaunCol = albedo * vec3(1.08, 0.94, 0.36);
+        albedo = mix(albedo, jaunCol, isLightSclera * uJaundice * 0.85);
+      }
+
+      // 4. Red-Eye (High / Hashish Pink-Red Flush + Intense Spiderweb Bloodshot Capillaries!)
+      float redAmt = clamp(uBloodshot, 0.0, 1.0);
+      if (redAmt > 0.01) {
+        float warp = (vnoise(ed.xy * 9.0 + vec2(vEyeSide * 3.1, 1.7)) - 0.5) * 0.42;
+        float t1 = angTheta + warp;
+        float v1 = abs(sin(t1 * 13.0 + angR * 14.0));
+        float v2 = abs(sin(t1 * 27.0 - angR * 22.0 + 1.9));
+        float v3 = abs(sin(t1 * 43.0 + angR * 31.0 - 0.7));
+        float veinThick = mix(0.055, 0.14, redAmt);
+        float veins = exp(-pow(v1 / veinThick, 2.0)) * 0.78
+                    + exp(-pow(v2 / (veinThick * 0.75), 2.0)) * 0.62
+                    + exp(-pow(v3 / (veinThick * 0.55), 2.0)) * 0.42;
+        float vBreak = smoothstep(0.20, 0.72, vnoise(ed.xy * 6.5 + vec2(2.3, vEyeSide * 4.7)));
+        float cornerBias = 0.55 + 0.45 * pow(abs(cos(angTheta)), 1.2);
+        float veinMask = clamp(veins * vBreak * cornerBias * scleraZone * redAmt * 1.45, 0.0, 0.95);
+
+        // Hazy glassy pink-red flush (classic stoned high eyes) scaling up to deep crimson cannibal hemorrhage!
+        vec3 highFlush = vec3(0.52, 0.10, 0.08);
+        vec3 deepCrimson = vec3(0.32, 0.012, 0.010);
+        float flushStrength = clamp(redAmt * (0.52 + 0.38 * uHighMode + 0.30 * redAmt) * isLightSclera, 0.0, 0.90);
+        vec3 flushTint = mix(highFlush, deepCrimson, smoothstep(0.45, 1.0, redAmt));
+        albedo = mix(albedo, albedo * vec3(1.15, 0.34, 0.30) + flushTint * 0.14, flushStrength);
+        albedo = mix(albedo, deepCrimson, veinMask * smoothstep(0.03, 0.15, lum));
+        // Stoned/high eyes look extra glassy & watery!
+        gloss = max(gloss, 0.96);
+      }
+
+      // 5. Milky Pearlescent Blind Cataract (Left eye or veteran scar eye!)
+      if (uCataractL > 0.01 && vEyeSide > 0.5) {
+        float catR = 1.0 - smoothstep(0.24, 0.50, angR);
+        float cloud = 0.72 + 0.28 * vnoise(ed.xy * 16.0 + 3.1);
+        vec3 milky = vec3(0.44, 0.50, 0.56) * cloud;
+        albedo = mix(albedo, milky, catR * uCataractL * 0.88);
+      }
+    }
+
+    // Expand Kenshi DXT5nm normal (X in Alpha, Y in Green)
+    vec3 geomN = normalize(vNormal);
+    if (!gl_FrontFacing) geomN = -geomN;
+    vec3 T = normalize(vTangent - geomN * dot(geomN, vTangent));
+    vec3 B = normalize(cross(geomN, T));
+    vec2 nXY = vec2(nTex.a, nTex.g) * 2.0 - 1.0;
+    vec3 tn = vec3(nXY, sqrt(max(0.0, 1.0 - dot(nXY, nXY))));
+    vec3 N = normalize(T * tn.x + B * tn.y + geomN * tn.z);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+
+    float nl = max(dot(N, L), 0.0);
+    float nv = clamp(dot(N, V), 0.0, 1.0);
+    float nh = clamp(dot(N, H), 0.0, 1.0);
+
+    // Base Kenshi + Meitou character lighting
+    float hemi = 0.5 + 0.5 * N.y;
+    vec3 ambient = mix(uGroundBounce, uSkyTop, hemi) * uAmbientGain;
+    // Soft warm wrap diffuse on bare skin
+    float skinWrap = (uIsRobot < 0.5 && vIsEye < 0.5) ? max(0.0, (dot(geomN, L) + 0.25) / 1.25) * 0.14 : 0.0;
+    vec3 diffLight = uSunColor * (nl + skinWrap * vec3(1.15, 0.65, 0.45));
+    float baseSpecPow = mix(10.0, 68.0, gloss);
+    float baseSpec = pow(nh, baseSpecPow) * gloss * 0.35 * nl;
+
+    // Subtle metallic sheen on Robots
+    float metal = (uIsRobot > 0.5 && gloss < 0.85) ? 0.55 : 0.0;
+    vec3 col = albedo * (1.0 - metal * 0.45) * (ambient + diffLight) + baseSpec * mix(uSunColor, albedo * uSunColor, metal);
+
+    // Secondary rim fill light from opposite horizon for readable 3D silhouette
+    vec3 rimL = normalize(vec3(-L.x, 0.35, -L.z * 0.5 + 0.4));
+    col += albedo * uSkyHoriz * max(dot(N, rimL), 0.0) * 0.22;
+
+    if (uAfterMode > 0.5) {
+      // Exact KLS Living Eyes Glass-Cornea & Skeleton Lens PBR enhancement!
+      float klsEye = (uIsRobot < 0.5)
+        ? max(vIsEye * smoothstep(0.60, 0.90, gloss), (1.0 - smoothstep(0.02, 0.14, toneMask)) * smoothstep(0.84, 0.94, gloss))
+        : 0.0;
+      float klsLens = (uIsRobot > 0.5) ? smoothstep(0.84, 0.94, gloss) : 0.0;
+
+      if (klsEye > 0.01) {
+        // 1. Subtle upper-eyelid orbital socket shadow grounding the glass sphere inside the eyelids
+        float lidAO = 1.0 - 0.32 * smoothstep(0.24, 0.80, geomN.y);
+        col *= mix(1.0, lidAO, klsEye);
+
+        // 2. Optical Glass Cornea Fresnel Reflection (IOR ~1.385, desert sky & warm sand horizon)
+        vec3 R = reflect(-V, N);
+        float horiz = smoothstep(-0.22, 0.42, R.y);
+        vec3 envRefl = mix(uGroundBounce * 1.15, mix(uSkyHoriz, uSkyTop, 0.55) * 1.35, horiz);
+        float fres = 0.028 + 0.972 * pow(1.0 - nv, 4.4);
+        col += klsEye * envRefl * fres * 0.72 * lidAO * uGlassGain;
+
+        // 3. Dual-lobe wet corneal catchlights (razor-sharp sun glint + soft aqueous tear halo)
+        float glintTight = pow(nh, 380.0) * 1.85;
+        float glintSoft = pow(nh, 54.0) * 0.18;
+        // Subtle secondary sky-fill catchlight so glass pops even when sun is angled away
+        vec3 H2 = normalize(normalize(vec3(-L.x * 0.6, 0.75, 0.75)) + V);
+        float glintFill = pow(clamp(dot(N, H2), 0.0, 1.0), 190.0) * 0.35;
+        col += klsEye * ((glintTight + glintSoft) * (0.25 + 0.75 * nl) * uSunColor + glintFill * uSkyTop) * uGlassGain;
+
+        // 4. Refractive anterior-chamber caustic bounce (opposite side of curved iris bowl)
+        float caustic = clamp(dot(geomN, -L) * 0.65 + 0.35, 0.0, 1.0) * (1.0 - fres);
+        col += klsEye * albedo * caustic * nl * 0.28 * uGlassGain;
+
+        // 5. Faithful Scorchlander glowing amber-gold iris (headMask.g) gleaming beneath glass cornea!
+        if (eyeGlowMask > 0.02) {
+          float gPow = smoothstep(0.03, 0.72, eyeGlowMask);
+          col += klsEye * gPow * vec3(1.25, 0.76, 0.16) * (0.68 + 0.32 * nv);
+        }
+      } else if (klsLens > 0.01) {
+        // Multi-coated optical camera lens anti-reflective emerald-cyan Fresnel + sharp glass catchlight
+        float fres = 0.04 + 0.96 * pow(1.0 - nv, 4.0);
+        vec3 R = reflect(-V, N);
+        vec3 envRefl = mix(uGroundBounce, uSkyTop, smoothstep(-0.2, 0.45, R.y));
+        col += klsLens * (
+          (vec3(0.16, 0.44, 0.50) * 0.75 + envRefl * 0.35) * fres +
+          vec3(0.95, 0.98, 1.0) * pow(nh, 320.0) * 1.45 * (0.3 + 0.7 * nl)
+        ) * uGlassGain;
+      }
+    }
+
+    // Filmic ACES-like tone map + sRGB gamma
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+    col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+    fragColor = vec4(col, 1.0);
+  }`;
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  const U = {};
+  for (const name of [
+    'uViewProj','uLeftCenter','uRightCenter','uYawL','uYawR','uPitchL','uPitchR',
+    'uUpperAngleL','uUpperAngleR','uLowerAngleL','uLowerAngleR','uBlinkZL','uBlinkZR','uAnimOn',
+    'uDiff','uNorm','uMask','uHasMask','uIsRobot','uAfterMode','uGlassGain',
+    'uBloodshot','uHighMode','uPupilScale','uCataractL','uJaundice',
+    'uSkinTint','uCamPos','uLightDir','uSunColor','uSkyTop','uSkyHoriz','uGroundBounce','uAmbientGain'
+  ]) U[name] = gl.getUniformLocation(prog, name);
+
+  // Matrix math helpers
+  function mat4Perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+  }
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0]-target[0], zy = eye[1]-target[1], zz = eye[2]-target[2];
+    let zl = Math.hypot(zx, zy, zz) || 1; zx/=zl; zy/=zl; zz/=zl;
+    let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+    let xl = Math.hypot(xx, xy, xz) || 1; xx/=xl; xy/=xl; xz/=xl;
+    let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+      -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+      -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1
+    ]);
+  }
+  function mat4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++)
+      for (let r = 0; r < 4; r++)
+        o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+    return o;
+  }
+
+  // Lighting presets
+  const LIGHTS = {
+    noon:   { elev: 0.62, sun: [1.35, 1.26, 1.12], top: [0.58, 0.72, 0.92], horiz: [0.82, 0.78, 0.70], ground: [0.42, 0.34, 0.25], amb: 0.56 },
+    sunset: { elev: 0.20, sun: [1.65, 0.88, 0.44], top: [0.34, 0.42, 0.68], horiz: [0.95, 0.52, 0.28], ground: [0.36, 0.22, 0.16], amb: 0.48 },
+    night:  { elev: 0.52, sun: [0.30, 0.42, 0.68], top: [0.10, 0.16, 0.28], horiz: [0.16, 0.22, 0.34], ground: [0.08, 0.09, 0.12], amb: 0.42 },
+    bar:    { elev: 0.36, sun: [1.42, 0.82, 0.36], top: [0.22, 0.18, 0.14], horiz: [0.48, 0.30, 0.16], ground: [0.16, 0.11, 0.08], amb: 0.42 },
+    studio: { elev: 0.44, sun: [1.30, 1.24, 1.18], top: [0.68, 0.76, 0.88], horiz: [0.78, 0.78, 0.80], ground: [0.36, 0.34, 0.32], amb: 0.62 },
+  };
+
+  // Biomechanical presets matching LivingEyesMath.cs
+  const EYE_PRESETS = {
+    subtle:     { omega: 34, scanMin: 2.2, scanMax: 5.0, blkMin: 3.4, blkMax: 7.0, dbl: 0.08, sacBlk: 0.24, lidFollow: 0.24, micro: 0.25 },
+    realistic:  { omega: 42, scanMin: 1.4, scanMax: 3.6, blkMin: 2.6, blkMax: 6.0, dbl: 0.12, sacBlk: 0.34, lidFollow: 0.30, micro: 0.40 },
+    expressive: { omega: 48, scanMin: 0.9, scanMax: 2.5, blkMin: 2.1, blkMax: 4.8, dbl: 0.18, sacBlk: 0.44, lidFollow: 0.36, micro: 0.58 },
+  };
+
+  // State
+  let manifest = null;
+  let currentPreset = null;
+  let currentMesh = null;
+  const meshCache = new Map();
+  const texCache = new Map();
+  const imgCache = new Map();
+
+  let afterMode = true;
+  let lightKey = 'noon';
+  let sunAzDeg = -32;
+  let trackMode = 'mouse';
+  let eyePresetKey = 'realistic';
+  let glassGain = 1.0;
+  let gazeGain = 1.0;
+  let manualBlink = 0.0;
+  let koClosed = false;
+
+  // Eye Quirks & Conditions state!
+  let activeQuirk = 'normal';
+  let qBloodshot = 0.0;
+  let qHighMode = 0.0;
+  let qCrossDeg = 0.0;     // + = crossed inward, - = wall-eyed outward
+  let qLazyDeg = 0.0;      // + = left eye drifts out, - = right eye drifts out
+  let qSkewDeg = 0.0;      // vertical opposing skew (concussed!)
+  let qDroopBoth = 0.0;    // + = heavy stoned/sleepy lids, - = wide-eyed maniac!
+  let qPtosis = 0.0;       // + = left lid droops, - = right lid droops
+  let qPupilScale = 0.0;   // + = dilated (high/adrenaline), - = pinpoint (tweaked)
+  let qCataractL = 0.0;    // milky blind cataract on left eye
+  let qJaundice = 0.0;     // yellow wasteland sclera
+  let qWanderLazy = false; // intermittent drifting lazy eye
+  let qTwitch = false;     // periodic nervous eyelid twitch
+  let qDrunk = false;      // woozy grog-soaked sway & vergence wobble
+  let qManiac = false;     // frantic twitchy darting saccades
+
+  // Camera orbit state (in Kenshi head units, origin at eye midline!)
+  let camYaw = 0.0;
+  let camPitch = 0.04;
+  let camDist = 4.6;
+  let camTargetY = -0.15;
+  let dragging = false, dragBtn = 0, lastMx = 0, lastMy = 0;
+  let cursorNdcX = 0, cursorNdcY = 0;
+
+  // Eye animation state (ported directly from LivingEyesMath.cs)
+  const eyeSt = {
+    yawL: 0, vYawL: 0, yawR: 0, vYawR: 0, pitchL: 0, vPitchL: 0, pitchR: 0, vPitchR: 0,
+    nextScan: 1.4, idleYaw: 0, idlePitch: 0, microPhase: 0,
+    nextBlink: 2.2, blkTimer: -1, blkDur: 0.22, blkVal: 0,
+    dblPending: false, dblDelay: 0, ragdollClose: 0, lastGoalYaw: 0,
+    wanderPhase: 0, twitchTimer: 0, nextTwitch: 1.8, drunkPhase: 0,
+  };
+
+  // Wipe inspector state
+  let wipeMode = 'rgb';
+  let wipeX = 0.5;
+  let wipeDragging = false;
+  let cropImgBefore = null, cropImgAfter = null;
+
+  function evalBlinkEnvelope(u) {
+    if (u <= 0 || u >= 1) return 0;
+    if (u < 0.27) { const t = u / 0.27; return t * t * (3 - 2 * t); }
+    if (u < 0.35) return 1;
+    const r = (u - 0.35) / 0.65, inv = 1 - r;
+    return inv * inv * (1 + 0.55 * r);
+  }
+  function critDamp(pos, vel, target, omega, dt) {
+    const e = Math.exp(-omega * dt), d = pos - target;
+    return [
+      target + e * (d * (1 + omega * dt) + vel * dt),
+      e * (vel * (1 - omega * dt) - omega * omega * d * dt)
+    ];
+  }
+
+  async function loadTexture(url) {
+    if (!url) return null;
+    if (texCache.has(url)) return texCache.get(url);
+    const blob = await fetch(url).then(r => r.blob());
+    const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    bmp.close();
+    texCache.set(url, t);
+    return t;
+  }
+
+  function loadSimpleImage(url) {
+    if (imgCache.has(url)) return Promise.resolve(imgCache.get(url));
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => { imgCache.set(url, im); res(im); };
+      im.onerror = rej;
+      im.src = url;
+    });
+  }
+
+  async function loadCropPair(rgbUrl, alpUrl) {
+    const [rgb, alpha] = await Promise.all([loadSimpleImage(rgbUrl), loadSimpleImage(alpUrl)]);
+    return { rgb, alpha };
+  }
+
+  async function loadMesh(meshId) {
+    if (meshCache.has(meshId)) return meshCache.get(meshId);
+    const [meta, vArr, iArr] = await Promise.all([
+      fetch(`assets/meshes/${meshId}.json`).then(r => r.json()),
+      fetch(`assets/meshes/${meshId}.vbuf`).then(r => r.arrayBuffer()),
+      fetch(`assets/meshes/${meshId}.ibuf`).then(r => r.arrayBuffer()),
+    ]);
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, vArr, gl.STATIC_DRAW);
+    const stride = 14 * 4;
+    const attrs = [[0,3,0],[1,3,12],[2,3,24],[3,2,36],[4,1,44],[5,1,48],[6,1,52]];
+    for (const [loc, sz, off] of attrs) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, stride, off);
+    }
+    const ebo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArr, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    const entry = { meta, vao, count: meta.indices };
+    meshCache.set(meshId, entry);
+    return entry;
+  }
+
+  let activeTex = { bDiff: null, aDiff: null, bNrm: null, aNrm: null, bMask: null, aMask: null };
+
+  async function selectPreset(pid) {
+    const pr = manifest.presets.find(p => p.id === pid) || manifest.presets[0];
+    document.getElementById('loading').classList.remove('hidden');
+    currentPreset = pr;
+    document.getElementById('presetSelect').value = pr.id;
+    document.getElementById('raceNote').textContent = pr.note;
+    for (const b of document.querySelectorAll('#quickPicks button')) {
+      b.classList.toggle('active', b.dataset.pick === pr.id);
+    }
+
+    const [mesh, bDiff, aDiff, bNrm, aNrm, bMask, aMask, cB, cA] = await Promise.all([
+      loadMesh(pr.mesh),
+      loadTexture(pr.beforeDiff),
+      loadTexture(pr.afterDiff),
+      loadTexture(pr.beforeNrm),
+      loadTexture(pr.afterNrm),
+      loadTexture(pr.beforeMask),
+      loadTexture(pr.afterMask),
+      loadCropPair(pr.cropBeforeRgb, pr.cropBeforeAlpha),
+      loadCropPair(pr.cropAfterRgb, pr.cropAfterAlpha),
+    ]);
+    currentMesh = mesh;
+    activeTex = { bDiff, aDiff, bNrm, aNrm, bMask, aMask };
+    cropImgBefore = cB;
+    cropImgAfter = cA;
+
+    // Frame camera nicely for each race (Hammerhead/Fishman slightly wider!)
+    const isWide = pr.mesh === 'hiver_soldier' || pr.mesh === 'hive_queen' || pr.mesh === 'fishman';
+    camYaw = 0.08; camPitch = 0.04; camDist = isWide ? 5.6 : 4.2; camTargetY = -0.10;
+    if (pr.scorchGlow) {
+      // Gently hint scorch glow shines brightest at Sunset/Night too, keep current light
+    }
+    const e = mesh.meta.eye;
+    document.getElementById('tRig').textContent = e ? `${e.kind} (${e.eyeVerts}e / ${e.lidVerts}l)` : 'Robot Optical';
+    drawWipeCanvas();
+    document.getElementById('loading').classList.add('hidden');
+  }
+
+  // --- Zoomed Before/After Wipe Canvas (RGB or Gloss Alpha!) ---
+  const wipeCanvas = document.getElementById('wipeCanvas');
+  const wCtx = wipeCanvas.getContext('2d');
+
+  function drawWipeCanvas() {
+    if (!cropImgBefore || !cropImgAfter) return;
+    const W = 384, H = 384, split = Math.round(wipeX * W);
+    wCtx.clearRect(0, 0, W, H);
+    const imgA = wipeMode === 'rgb' ? cropImgAfter.rgb : cropImgAfter.alpha;
+    const imgB = wipeMode === 'rgb' ? cropImgBefore.rgb : cropImgBefore.alpha;
+    wCtx.drawImage(imgA, 0, 0, W, H);
+    wCtx.save();
+    wCtx.beginPath(); wCtx.rect(0, 0, split, H); wCtx.clip();
+    wCtx.drawImage(imgB, 0, 0, W, H);
+    wCtx.restore();
+    document.getElementById('wipeLine').style.left = (wipeX * 100).toFixed(2) + '%';
+  }
+
+  // --- UI Event Wiring ---
+  function setAfterMode(val) {
+    afterMode = val;
+    document.getElementById('btnAfter').className = val ? 'active-after' : '';
+    document.getElementById('btnBefore').className = val ? '' : 'active-before';
+    document.getElementById('tMode').textContent = val ? 'AFTER (Glass+Rig)' : 'BEFORE (Original)';
+  }
+  document.getElementById('btnAfter').onclick = () => setAfterMode(true);
+  document.getElementById('btnBefore').onclick = () => setAfterMode(false);
+  document.getElementById('btnBlink').onclick = () => { eyeSt.blkTimer = 0; eyeSt.blkDur = 0.23; eyeSt.dblPending = false; };
+  document.getElementById('btnDoubleBlink').onclick = () => { eyeSt.blkTimer = 0; eyeSt.blkDur = 0.20; eyeSt.dblPending = true; };
+  document.getElementById('btnKO').onclick = (e) => { koClosed = !koClosed; e.target.classList.toggle('active', koClosed); };
+  document.getElementById('btnZoomEye').onclick = () => { camYaw = 0.04; camPitch = 0.02; camDist = 2.55; camTargetY = 0.0; };
+  document.getElementById('btnResetCam').onclick = () => { camYaw = 0.08; camPitch = 0.04; camDist = 4.2; camTargetY = -0.10; };
+
+  document.getElementById('presetSelect').onchange = (e) => selectPreset(e.target.value);
+  for (const b of document.querySelectorAll('#quickPicks button')) b.onclick = () => selectPreset(b.dataset.pick);
+
+  for (const b of document.querySelectorAll('#lightBtns button')) {
+    b.onclick = () => {
+      lightKey = b.dataset.light;
+      for (const x of document.querySelectorAll('#lightBtns button')) x.classList.toggle('active', x === b);
+    };
+  }
+  for (const b of document.querySelectorAll('#trackBtns button')) {
+    b.onclick = () => {
+      trackMode = b.dataset.track;
+      for (const x of document.querySelectorAll('#trackBtns button')) x.classList.toggle('active', x === b);
+    };
+  }
+  for (const b of document.querySelectorAll('#presetBtns button')) {
+    b.onclick = () => {
+      eyePresetKey = b.dataset.p;
+      for (const x of document.querySelectorAll('#presetBtns button')) x.classList.toggle('active', x === b);
+    };
+  }
+
+  document.getElementById('slSun').oninput = (e) => { sunAzDeg = +e.target.value; document.getElementById('valSun').innerHTML = `${sunAzDeg}&deg;`; };
+  document.getElementById('slGlass').oninput = (e) => { glassGain = +e.target.value; document.getElementById('valGlass').textContent = glassGain.toFixed(2) + 'x'; };
+  document.getElementById('slGaze').oninput = (e) => { gazeGain = +e.target.value; document.getElementById('valGaze').textContent = gazeGain.toFixed(2) + 'x'; };
+  document.getElementById('slManualBlink').oninput = (e) => {
+    manualBlink = +e.target.value;
+    document.getElementById('valManualBlink').textContent = manualBlink > 0.01 ? Math.round(manualBlink * 100) + '%' : 'Auto';
+  };
+
+  function syncQuirkSliders() {
+    document.getElementById('slRed').value = qBloodshot;
+    document.getElementById('valRed').textContent = Math.round(qBloodshot * 100) + '%';
+    document.getElementById('slCross').value = qCrossDeg;
+    document.getElementById('valCross').innerHTML = `${qCrossDeg > 0 ? '+' : ''}${qCrossDeg.toFixed(1)}&deg;`;
+    document.getElementById('slLazy').value = qLazyDeg;
+    document.getElementById('valLazy').innerHTML = `${qLazyDeg > 0 ? '+' : ''}${qLazyDeg.toFixed(1)}&deg;`;
+    document.getElementById('slSkew').value = qSkewDeg;
+    document.getElementById('valSkew').innerHTML = `${qSkewDeg > 0 ? '+' : ''}${qSkewDeg.toFixed(1)}&deg;`;
+    document.getElementById('slDroop').value = qDroopBoth;
+    document.getElementById('valDroop').textContent = Math.round(qDroopBoth * 100) + '%';
+    document.getElementById('slPtosis').value = qPtosis;
+    document.getElementById('valPtosis').textContent = Math.round(qPtosis * 100) + '%';
+    document.getElementById('slPupil').value = qPupilScale;
+    document.getElementById('valPupil').textContent = `${qPupilScale > 0 ? '+' : ''}${Math.round(qPupilScale * 100)}%`;
+    document.getElementById('slCat').value = qCataractL;
+    document.getElementById('slJaun').value = qJaundice;
+    document.getElementById('valCat').textContent = `${Math.round(qCataractL * 100)}% / ${Math.round(qJaundice * 100)}%`;
+    for (const b of document.querySelectorAll('#quirkPicks button')) {
+      b.classList.toggle('active', b.dataset.q === activeQuirk);
+    }
+  }
+
+  function applyQuirkPreset(q) {
+    activeQuirk = q;
+    qBloodshot = 0; qHighMode = 0; qCrossDeg = 0; qLazyDeg = 0; qSkewDeg = 0;
+    qDroopBoth = 0; qPtosis = 0; qPupilScale = 0; qCataractL = 0; qJaundice = 0;
+    qWanderLazy = false; qTwitch = false; qDrunk = false; qManiac = false;
+    switch (q) {
+      case 'high':
+        qBloodshot = 0.62; qHighMode = 1.0; qDroopBoth = 0.44; qPupilScale = 0.55; qLazyDeg = 4.5;
+        break;
+      case 'bloodshot':
+        qBloodshot = 1.0; qHighMode = 0.25; qPupilScale = -0.18; qDroopBoth = -0.10;
+        break;
+      case 'lazy_l':
+        qLazyDeg = 18.0; qSkewDeg = 3.5; qPtosis = 0.16;
+        break;
+      case 'lazy_r':
+        qLazyDeg = -18.0; qSkewDeg = -3.5; qPtosis = -0.16;
+        break;
+      case 'wander':
+        qWanderLazy = true; qPtosis = 0.12;
+        break;
+      case 'crossed':
+        qCrossDeg = 21.0; qSkewDeg = 1.5;
+        break;
+      case 'walleyed':
+        qCrossDeg = -19.0; qDroopBoth = -0.08;
+        break;
+      case 'concussed':
+        qCrossDeg = 11.0; qSkewDeg = 11.5; qPtosis = 0.34; qBloodshot = 0.45; qPupilScale = 0.35; qDrunk = true;
+        break;
+      case 'drunk':
+        qDrunk = true; qBloodshot = 0.42; qHighMode = 0.5; qDroopBoth = 0.34; qPtosis = 0.18; qJaundice = 0.28;
+        break;
+      case 'ptosis':
+        qPtosis = 0.52; qLazyDeg = 6.0;
+        break;
+      case 'twitch':
+        qTwitch = true; qBloodshot = 0.38; qPupilScale = -0.22;
+        break;
+      case 'maniac':
+        qManiac = true; qDroopBoth = -0.22; qBloodshot = 0.78; qPupilScale = -0.45; qTwitch = true;
+        break;
+      case 'blind_l':
+        qCataractL = 0.92; qLazyDeg = 13.5; qPtosis = 0.28; qBloodshot = 0.20;
+        break;
+    }
+    syncQuirkSliders();
+  }
+
+  for (const b of document.querySelectorAll('#quirkPicks button')) b.onclick = () => applyQuirkPreset(b.dataset.q);
+  document.getElementById('btnResetQuirks').onclick = () => applyQuirkPreset('normal');
+  document.getElementById('slRed').oninput = (e) => { qBloodshot = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slCross').oninput = (e) => { qCrossDeg = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slLazy').oninput = (e) => { qLazyDeg = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slSkew').oninput = (e) => { qSkewDeg = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slDroop').oninput = (e) => { qDroopBoth = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slPtosis').oninput = (e) => { qPtosis = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slPupil').oninput = (e) => { qPupilScale = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slCat').oninput = (e) => { qCataractL = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+  document.getElementById('slJaun').oninput = (e) => { qJaundice = +e.target.value; activeQuirk = ''; syncQuirkSliders(); };
+
+  document.getElementById('wipeRgb').onclick = () => {
+    wipeMode = 'rgb';
+    document.getElementById('wipeRgb').classList.add('active');
+    document.getElementById('wipeAlpha').classList.remove('active');
+    drawWipeCanvas();
+  };
+  document.getElementById('wipeAlpha').onclick = () => {
+    wipeMode = 'alpha';
+    document.getElementById('wipeAlpha').classList.add('active');
+    document.getElementById('wipeRgb').classList.remove('active');
+    drawWipeCanvas();
+  };
+
+  const wipeWrap = document.getElementById('wipeWrap');
+  function updateWipeFromEvent(ev) {
+    const r = wipeWrap.getBoundingClientRect();
+    wipeX = Math.max(0.02, Math.min(0.98, (ev.clientX - r.left) / r.width));
+    drawWipeCanvas();
+  }
+  wipeWrap.addEventListener('pointerdown', (e) => { wipeDragging = true; wipeWrap.setPointerCapture(e.pointerId); updateWipeFromEvent(e); });
+  wipeWrap.addEventListener('pointermove', (e) => { if (wipeDragging) updateWipeFromEvent(e); });
+  wipeWrap.addEventListener('pointerup', () => { wipeDragging = false; });
+
+  // Orbit & mouse-gaze events on WebGL canvas
+  glCanvas.addEventListener('contextmenu', e => e.preventDefault());
+  glCanvas.addEventListener('pointerdown', (e) => {
+    dragging = true; dragBtn = e.button; lastMx = e.clientX; lastMy = e.clientY;
+    glCanvas.setPointerCapture(e.pointerId);
+  });
+  glCanvas.addEventListener('pointermove', (e) => {
+    const r = glCanvas.getBoundingClientRect();
+    cursorNdcX = ((e.clientX - r.left) / r.width) * 2 - 1;
+    cursorNdcY = 1 - ((e.clientY - r.top) / r.height) * 2;
+    if (dragging) {
+      const dx = e.clientX - lastMx, dy = e.clientY - lastMy;
+      lastMx = e.clientX; lastMy = e.clientY;
+      if (dragBtn === 2 || e.shiftKey) {
+        camTargetY = Math.max(-1.6, Math.min(1.6, camTargetY + dy * 0.005));
+      } else {
+        camYaw -= dx * 0.0075;
+        camPitch = Math.max(-0.85, Math.min(0.85, camPitch + dy * 0.0075));
+      }
+    }
+  });
+  glCanvas.addEventListener('pointerup', () => { dragging = false; });
+  glCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    camDist = Math.max(1.85, Math.min(9.5, camDist * (1 + Math.sign(e.deltaY) * 0.09)));
+  }, { passive: false });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); eyeSt.blkTimer = 0; eyeSt.blkDur = 0.23; }
+    else if (e.key === 'b' || e.key === 'B') { setAfterMode(!afterMode); }
+  });
+
+  // --- Main 60 FPS Render & Biomechanical Simulation Loop ---
+  let lastT = performance.now(), fpsAcc = 0, fpsCnt = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(glCanvas.clientWidth * dpr);
+    const h = Math.round(glCanvas.clientHeight * dpr);
+    if (glCanvas.width !== w || glCanvas.height !== h) { glCanvas.width = w; glCanvas.height = h; }
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+    lastT = now;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.4) {
+      document.getElementById('tFps').textContent = Math.round(fpsCnt / fpsAcc);
+      fpsAcc = 0; fpsCnt = 0;
+    }
+
+    resize();
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    const L = LIGHTS[lightKey];
+    gl.clearColor(L.ground[0] * 0.22, L.ground[1] * 0.22, L.ground[2] * 0.28 + 0.03, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+
+    if (!currentMesh || !currentPreset) return;
+
+    const eMeta = currentMesh.meta.eye;
+    const ep = EYE_PRESETS[eyePresetKey];
+
+    // Step biomechanical saccades + vergence + quirks (lazy, crossed, drunk, high, twitch, ptosis) + blink!
+    let upperAngleL = 0, upperAngleR = 0, lowerAngleL = 0, lowerAngleR = 0, blinkZL = 0, blinkZR = 0;
+    if (eMeta && afterMode) {
+      const wantKo = koClosed ? 0.94 : 0.0;
+      eyeSt.ragdollClose += (wantKo - eyeSt.ragdollClose) * (1 - Math.exp(-9 * dt));
+
+      const maxY = eMeta.maxYaw * gazeGain;
+      const maxP = eMeta.maxPitch * gazeGain;
+      let goalYawL = 0, goalYawR = 0, goalPitchL = 0, goalPitchR = 0;
+
+      if (eyeSt.ragdollClose < 0.5) {
+        if (trackMode === 'mouse') {
+          const rawY = Math.max(-maxY, Math.min(maxY, (cursorNdcX * 0.52 + camYaw * 0.45) * gazeGain));
+          const rawP = Math.max(-maxP, Math.min(maxP, (-cursorNdcY * 0.34 - camPitch * 0.35) * gazeGain));
+          const halfIpd = 0.5 * Math.abs(eMeta.leftCenter[0] - eMeta.rightCenter[0]);
+          const verg = Math.atan2(halfIpd, Math.max(camDist, 2.2));
+          goalYawL = Math.max(-maxY, Math.min(maxY, rawY - verg));
+          goalYawR = Math.max(-maxY, Math.min(maxY, rawY + verg));
+          goalPitchL = goalPitchR = rawP;
+        } else if (trackMode === 'auto') {
+          eyeSt.nextScan -= dt * (qManiac ? 2.4 : (qHighMode > 0.5 ? 0.55 : 1.0));
+          if (eyeSt.nextScan <= 0) {
+            eyeSt.nextScan = ep.scanMin + Math.random() * (ep.scanMax - ep.scanMin);
+            if (Math.random() < 0.38) {
+              eyeSt.idleYaw = (Math.random() * 2 - 1) * 0.16 * eMeta.maxYaw;
+              eyeSt.idlePitch = (Math.random() * 2 - 1) * 0.15 * eMeta.maxPitch;
+            } else {
+              eyeSt.idleYaw = (Math.random() * 2 - 1) * 0.85 * eMeta.maxYaw;
+              eyeSt.idlePitch = (Math.random() * 2 - 1) * 0.52 * eMeta.maxPitch;
+            }
+          }
+          goalYawL = goalYawR = Math.max(-maxY, Math.min(maxY, eyeSt.idleYaw * gazeGain));
+          goalPitchL = goalPitchR = Math.max(-maxP, Math.min(maxP, eyeSt.idlePitch * gazeGain));
+        }
+
+        // Apply Eye Alignment Quirks: Cross-Eyed / Wall-Eyed / Lazy Eye / Wandering Lazy / Concussed Skew / Drunk Sway!
+        const D2R = Math.PI / 180;
+        const crossRad = qCrossDeg * D2R;
+        // Cross-eyed (+): Left eye (+X) turns right (-yaw), Right eye (-X) turns left (+yaw)!
+        goalYawL -= crossRad;
+        goalYawR += crossRad;
+
+        // Static or intermittent wandering lazy eye!
+        let lazyRad = qLazyDeg * D2R;
+        if (qWanderLazy) {
+          eyeSt.wanderPhase += dt;
+          // Briefly aligns on focus, then slowly drifts lazily outward & slightly up!
+          const cycle = (eyeSt.wanderPhase % 5.5) / 5.5;
+          const drift = cycle < 0.22 ? 0.0 : Math.sin(Math.min(1, (cycle - 0.22) / 0.55) * Math.PI * 0.5);
+          lazyRad += drift * 20.0 * D2R;
+          goalPitchL -= drift * 5.0 * D2R;
+        }
+        if (lazyRad > 0) { goalYawL += lazyRad; }          // Left eye drifts outward (+X)
+        else if (lazyRad < 0) { goalYawR += lazyRad; }     // Right eye drifts outward (-X)
+
+        // Vertical concussed skew (one eye up, one eye down!)
+        const skewRad = qSkewDeg * D2R;
+        goalPitchL -= skewRad;
+        goalPitchR += skewRad;
+
+        // Drunk grog-soaked woozy sway & momentary double-vision vergence drift
+        if (qDrunk) {
+          eyeSt.drunkPhase += dt;
+          const sway = Math.sin(eyeSt.drunkPhase * 1.15) * 0.14 + Math.sin(eyeSt.drunkPhase * 0.47) * 0.08;
+          const wobble = Math.max(0, Math.sin(eyeSt.drunkPhase * 0.82)) * 0.16;
+          goalYawL += sway - wobble;
+          goalYawR += sway + wobble;
+          goalPitchL += Math.cos(eyeSt.drunkPhase * 0.9) * 0.08;
+          goalPitchR += Math.cos(eyeSt.drunkPhase * 0.9 + 0.6) * 0.08;
+        }
+      }
+
+      // Micro-saccades (heightened if maniac/twitch!)
+      eyeSt.microPhase += dt * (qManiac ? 11.5 : 4.8);
+      const mRad = ep.micro * (qManiac ? 3.2 : 1.0) * (Math.PI / 180) * gazeGain * (1 - eyeSt.ragdollClose);
+      const mY = mRad * (0.65 * Math.sin(eyeSt.microPhase) + 0.35 * Math.sin(eyeSt.microPhase * 2.31 + 1.1));
+      const mP = mRad * 0.6 * Math.cos(eyeSt.microPhase * 1.73 + 0.4);
+
+      const meanGoalY = 0.5 * (goalYawL + goalYawR);
+      if (Math.abs(meanGoalY - eyeSt.lastGoalYaw) > 0.24 && eyeSt.blkTimer < 0 && eyeSt.ragdollClose < 0.3) {
+        if (Math.random() < ep.sacBlk) { eyeSt.blkTimer = 0; eyeSt.blkDur = 0.20 + Math.random() * 0.05; }
+      }
+      eyeSt.lastGoalYaw = meanGoalY;
+
+      // Slower dreamy saccades when High / Drunk, hyper-snappy when Maniac!
+      const effOmega = qManiac ? ep.omega * 1.45 : (qHighMode > 0.5 || qDrunk ? 16.0 : ep.omega);
+      const clampY = eMeta.maxYaw * 1.55;
+      const clampP = eMeta.maxPitch * 1.55;
+      [eyeSt.yawL, eyeSt.vYawL] = critDamp(eyeSt.yawL, eyeSt.vYawL, Math.max(-clampY, Math.min(clampY, goalYawL + mY)), effOmega, dt);
+      [eyeSt.yawR, eyeSt.vYawR] = critDamp(eyeSt.yawR, eyeSt.vYawR, Math.max(-clampY, Math.min(clampY, goalYawR + mY)), effOmega, dt);
+      [eyeSt.pitchL, eyeSt.vPitchL] = critDamp(eyeSt.pitchL, eyeSt.vPitchL, Math.max(-clampP, Math.min(clampP, goalPitchL + mP)), effOmega, dt);
+      [eyeSt.pitchR, eyeSt.vPitchR] = critDamp(eyeSt.pitchR, eyeSt.vPitchR, Math.max(-clampP, Math.min(clampP, goalPitchR + mP)), effOmega, dt);
+
+      // Asymmetric Blink state machine (slower heavy blinks when high/drunk, rare staring blinks when maniac!)
+      const durMul = (qHighMode > 0.5 || qDrunk) ? 1.75 : (qManiac ? 0.78 : 1.0);
+      if (eyeSt.blkTimer >= 0) {
+        eyeSt.blkTimer += dt;
+        const u = eyeSt.blkTimer / (eyeSt.blkDur * durMul);
+        if (u >= 1) {
+          eyeSt.blkTimer = -1; eyeSt.blkVal = 0;
+          if (eyeSt.dblPending) { eyeSt.dblPending = false; eyeSt.dblDelay = 0.14 + Math.random() * 0.08; }
+        } else {
+          eyeSt.blkVal = evalBlinkEnvelope(u);
+        }
+      } else if (eyeSt.dblDelay > 0) {
+        eyeSt.dblDelay -= dt; eyeSt.blkVal = 0;
+        if (eyeSt.dblDelay <= 0) { eyeSt.blkTimer = 0; eyeSt.blkDur = 0.18 + Math.random() * 0.04; }
+      } else {
+        eyeSt.blkVal = 0;
+        eyeSt.nextBlink -= dt * (qManiac ? 0.45 : 1.0);
+        if (eyeSt.nextBlink <= 0) {
+          eyeSt.blkTimer = 0;
+          eyeSt.blkDur = 0.20 + Math.random() * 0.07;
+          eyeSt.nextBlink = ep.blkMin + Math.random() * (ep.blkMax - ep.blkMin);
+          eyeSt.dblPending = Math.random() < ep.dbl;
+        }
+      }
+
+      // Nervous eyelid twitch (brief 22 Hz rapid blepharospasm flutter on Left lid!)
+      let twitchL = 0;
+      if (qTwitch) {
+        if (eyeSt.twitchTimer > 0) {
+          eyeSt.twitchTimer -= dt;
+          twitchL = Math.max(0, Math.sin(eyeSt.twitchTimer * 135.0)) * 0.28;
+        } else {
+          eyeSt.nextTwitch -= dt;
+          if (eyeSt.nextTwitch <= 0) {
+            eyeSt.twitchTimer = 0.22 + Math.random() * 0.28;
+            eyeSt.nextTwitch = 1.2 + Math.random() * 2.4;
+          }
+        }
+      }
+
+      const baseBlk = Math.max(eyeSt.blkVal, eyeSt.ragdollClose, manualBlink);
+      const ptosisL = Math.max(0, qPtosis);
+      const ptosisR = Math.max(0, -qPtosis);
+      const blkL = Math.max(-0.24, Math.min(1.06, Math.max(baseBlk, qDroopBoth + ptosisL) + twitchL));
+      const blkR = Math.max(-0.24, Math.min(1.06, Math.max(baseBlk, qDroopBoth + ptosisR)));
+
+      const gazeLidL = eyeSt.pitchL * ep.lidFollow * (1 - Math.max(0, blkL) * 0.85);
+      const gazeLidR = eyeSt.pitchR * ep.lidFollow * (1 - Math.max(0, blkR) * 0.85);
+      upperAngleL = Math.max(-0.22, Math.min(eMeta.upperBlink * 1.12, blkL * eMeta.upperBlink + gazeLidL));
+      upperAngleR = Math.max(-0.22, Math.min(eMeta.upperBlink * 1.12, blkR * eMeta.upperBlink + gazeLidR));
+      lowerAngleL = Math.max(-eMeta.lowerBlink * 1.5, Math.min(0.08, -Math.max(0, blkL) * eMeta.lowerBlink - twitchL * 0.08 + gazeLidL * 0.45));
+      lowerAngleR = Math.max(-eMeta.lowerBlink * 1.5, Math.min(0.08, -Math.max(0, blkR) * eMeta.lowerBlink + gazeLidR * 0.45));
+      blinkZL = eMeta.blinkZ * Math.sin(Math.max(0, Math.min(1, blkL)) * Math.PI * 0.65);
+      blinkZR = eMeta.blinkZ * Math.sin(Math.max(0, Math.min(1, blkR)) * Math.PI * 0.65);
+
+      document.getElementById('tYaw').innerHTML = `${(eyeSt.yawL * 57.3).toFixed(1)}&deg; / ${(eyeSt.yawR * 57.3).toFixed(1)}&deg;`;
+      document.getElementById('tPitch').innerHTML = `${(0.5 * (eyeSt.pitchL + eyeSt.pitchR) * 57.3).toFixed(1)}&deg;`;
+      document.getElementById('tBlink').textContent = `${Math.round(Math.max(0, blkL, blkR) * 100)}%`;
+    } else {
+      document.getElementById('tYaw').innerHTML = '0.0&deg; / 0.0&deg;';
+      document.getElementById('tPitch').innerHTML = '0.0&deg;';
+      document.getElementById('tBlink').textContent = '0%';
+    }
+
+    // Camera matrices
+    const eyePos = [
+      camDist * Math.sin(camYaw) * Math.cos(camPitch),
+      camTargetY + camDist * Math.sin(camPitch),
+      camDist * Math.cos(camYaw) * Math.cos(camPitch)
+    ];
+    const proj = mat4Perspective(0.62, glCanvas.width / Math.max(1, glCanvas.height), 0.1, 100);
+    const view = mat4LookAt(eyePos, [0, camTargetY, 0], [0, 1, 0]);
+    const vp = mat4Mul(proj, view);
+
+    const az = sunAzDeg * Math.PI / 180;
+    const lDir = [Math.sin(az) * Math.cos(L.elev), Math.sin(L.elev), Math.cos(az) * Math.cos(L.elev)];
+
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(U.uViewProj, false, vp);
+    gl.uniform3fv(U.uLeftCenter, eMeta ? eMeta.leftCenter : [0.3, 0, 0.4]);
+    gl.uniform3fv(U.uRightCenter, eMeta ? eMeta.rightCenter : [-0.3, 0, 0.4]);
+    gl.uniform1f(U.uYawL, eyeSt.yawL);
+    gl.uniform1f(U.uYawR, eyeSt.yawR);
+    gl.uniform1f(U.uPitchL, eyeSt.pitchL);
+    gl.uniform1f(U.uPitchR, eyeSt.pitchR);
+    gl.uniform1f(U.uUpperAngleL, upperAngleL);
+    gl.uniform1f(U.uUpperAngleR, upperAngleR);
+    gl.uniform1f(U.uLowerAngleL, lowerAngleL);
+    gl.uniform1f(U.uLowerAngleR, lowerAngleR);
+    gl.uniform1f(U.uBlinkZL, blinkZL);
+    gl.uniform1f(U.uBlinkZR, blinkZR);
+    gl.uniform1f(U.uAnimOn, (afterMode && eMeta) ? 1.0 : 0.0);
+
+    gl.uniform1f(U.uIsRobot, currentMesh.meta.isRobot ? 1.0 : 0.0);
+    gl.uniform1f(U.uAfterMode, afterMode ? 1.0 : 0.0);
+    gl.uniform1f(U.uGlassGain, glassGain);
+    gl.uniform1f(U.uBloodshot, qBloodshot);
+    gl.uniform1f(U.uHighMode, qHighMode);
+    gl.uniform1f(U.uPupilScale, qPupilScale);
+    gl.uniform1f(U.uCataractL, qCataractL);
+    gl.uniform1f(U.uJaundice, qJaundice);
+    gl.uniform3fv(U.uSkinTint, currentPreset.skinTint);
+    gl.uniform3fv(U.uCamPos, eyePos);
+    gl.uniform3fv(U.uLightDir, lDir);
+    gl.uniform3fv(U.uSunColor, L.sun);
+    gl.uniform3fv(U.uSkyTop, L.top);
+    gl.uniform3fv(U.uSkyHoriz, L.horiz);
+    gl.uniform3fv(U.uGroundBounce, L.ground);
+    gl.uniform1f(U.uAmbientGain, L.amb);
+
+    const diffT = afterMode ? activeTex.aDiff : activeTex.bDiff;
+    const nrmT = afterMode ? activeTex.aNrm : activeTex.bNrm;
+    const maskT = afterMode ? activeTex.aMask : activeTex.bMask;
+
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, diffT); gl.uniform1i(U.uDiff, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, nrmT); gl.uniform1i(U.uNorm, 1);
+    if (maskT) {
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, maskT); gl.uniform1i(U.uMask, 2);
+      gl.uniform1f(U.uHasMask, 1.0);
+    } else {
+      gl.uniform1f(U.uHasMask, 0.0);
+    }
+
+    gl.bindVertexArray(currentMesh.vao);
+    gl.drawElements(gl.TRIANGLES, currentMesh.count, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+  }
+
+  // Bootstrap
+  fetch('assets/manifest.json').then(r => r.json()).then(m => {
+    manifest = m;
+    const sel = document.getElementById('presetSelect');
+    const groups = {};
+    for (const p of m.presets) {
+      if (!groups[p.group]) {
+        const og = document.createElement('optgroup');
+        og.label = p.group;
+        sel.appendChild(og);
+        groups[p.group] = og;
+      }
+      const opt = document.createElement('option');
+      opt.value = p.id; opt.textContent = p.name;
+      groups[p.group].appendChild(opt);
+    }
+    document.getElementById('raceCount').textContent = `${m.presets.length} Presets`;
+    selectPreset('human_m_v1');
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>13</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\mod\src\LivingEyesMath.cs" Link="LivingEyesMath.cs" />
+    <Compile Include="..\mod\src\LivingEyesShaderHook.cs" Link="LivingEyesShaderHook.cs" />
+    <Compile Include="..\mod\src\Log.cs" Link="Log.cs" />
+  </ItemGroup>
+</Project>

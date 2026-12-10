@@ -1,0 +1,11 @@
+{
+  "preset": "realistic",
+  "gaze_gain": 1.0,
+  "blink_gain": 1.0,
+  "glass_gain": 1.0,
+  "scorch_glow": 1.0,
+  "red_eye_boost": 0.0,
+  "natural_quirks": false,
+  "ragdoll_close_eyes": true,
+  "camera_glances": true
+}

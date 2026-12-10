@@ -1,0 +1,16 @@
+bin/
+obj/
+out/
+release/
+*.dll
+*.pdb
+*.dds
+*.tar
+*.zip
+_*.sh
+__pycache__/
+.vs/
+.vscode/
+qa/
+preview/cache/
+preview/assets/
