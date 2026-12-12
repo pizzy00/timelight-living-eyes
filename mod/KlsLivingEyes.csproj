@@ -21,7 +21,7 @@
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <DebugType>embedded</DebugType>
     <Deterministic>true</Deterministic>
-    <Version>0.4.4</Version>
+    <Version>0.4.5</Version>
     <Product>KLS Living Eyes</Product>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <BclDir Condition="'$(BclDir)' == ''">$(MSBuildThisFileDirectory)..\..\kls-indoor-black-fix\refs\</BclDir>

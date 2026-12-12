@@ -233,7 +233,7 @@ namespace KlsLivingEyes
 
     internal static unsafe class LivingEyesRuntime
     {
-        public const string Version = "0.4.4";
+        public const string Version = "0.4.5";
 
         // Live runtime controls
         public static bool On = true;
@@ -476,32 +476,39 @@ namespace KlsLivingEyes
             if (LivingEyesMath.RawSlotLowerLid < bc) bones[bc + LivingEyesMath.RawSlotLowerLid] = hm;
         }
 
-        static int _leafProbeState; // 0 = unknown, 1 = not found, 2 = found
-        static bool IsLeafLoaded()
+        [ThreadStatic]
+        static int _buildRigBoneCount;
+
+        // Runs at Priority.Last after LEAF's BodyRigPostfix so we see the final extended rig bone count (e.g. 63).
+        public static void BodyRigPostfix(SkeletonRig __result)
         {
-            if (_leafProbeState == 2) return true;
-            try
-            {
-                var asms = AppDomain.CurrentDomain.GetAssemblies();
-                for (int i = 0; i < asms.Length; i++)
-                {
-                    if (asms[i].GetType("PZA.LEAF.Meitou.Cloth.Leaf", throwOnError: false) != null)
-                    {
-                        _leafProbeState = 2;
-                        return true;
-                    }
-                }
-                _leafProbeState = 1;
-            }
-            catch { _leafProbeState = 1; }
-            return false;
+            _buildRigBoneCount = __result != null ? __result.BoneCount : 0;
+        }
+
+        public static Exception BuildFinalizer(Exception __exception)
+        {
+            _buildRigBoneCount = 0;
+            return __exception;
+        }
+
+        // Runs at Priority.Last after LEAF's R2 Mesh prefix. LEAF reduces non-cloth meshes (including the body mesh)
+        // back to ext.Nb (30) to share the 30-bone body copy, which would make a 63-bone LEAF wearer read Bank-1 eye
+        // slots 36/41/49/52/57 right out of LEAF's cloth bones [30..62]! Restoring boneCount = _buildRigBoneCount
+        // for the body mesh ONLY gives LEAF wearers their own separate cached body mesh with eye Bank-1 slots at
+        // [bc + 6/11/19/22/27] (completely past all LEAF cloth bones) or unrigged Bank-0 if bc > MaxSupportedRigBones!
+        public static void MeshPrefix(string path, ref int? boneCount, bool icon, bool worn, GearSway.Bake? sway)
+        {
+            if (worn || icon || sway.HasValue) return;
+            int rigBc = _buildRigBoneCount;
+            if (rigBc <= 30 || !boneCount.HasValue || boneCount.Value > 30) return;
+            if (string.IsNullOrEmpty(path) || LivingEyesMath.IsExcludedMeshPath(path)) return;
+            boneCount = rigBc;
         }
 
         public static void BuildAssetPostfix(CharacterAsset __result)
         {
             if (__result == null || __result.Animal || __result.IsIcon || __result.Rig == null) return;
             int bc = __result.Rig.BoneCount;
-            if (bc > 30 && IsLeafLoaded()) return;
             if (bc >= 28 && bc <= LivingEyesMath.MaxSupportedRigBones)
                 __result.SwayPalette = true;
         }
@@ -519,7 +526,6 @@ namespace KlsLivingEyes
                 if (!_bound || __result == null || !boneCount.HasValue || icon || worn || sway.HasValue) return;
                 int bc = boneCount.Value;
                 if (bc < 28 || bc > LivingEyesMath.MaxSupportedRigBones) return;
-                if (bc > 30 && IsLeafLoaded()) return;
                 if (!string.IsNullOrEmpty(path))
                 {
                     string np = path.Replace('\\', '/');

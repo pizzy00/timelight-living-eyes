@@ -1,4 +1,4 @@
-# TimeLight Living Eyes [MeitouClient Only] (v0.4.4)
+# TimeLight Living Eyes [MeitouClient Only] (v0.4.5)
 
 > **MeitouClient Only (Requires MeitouClient 0.26 - 0.27):** [MeitouClient](https://github.com/VlcekM/MeitouClient) is the open-source Kenshi engine. This is a C# code and Vulkan shader mod and does NOT work in stock Kenshi or RE_Kenshi.
 >

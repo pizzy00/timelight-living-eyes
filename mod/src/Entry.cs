@@ -67,11 +67,38 @@ namespace KlsLivingEyes
                 h.Patch(m, null, new HarmonyMethod(typeof(LivingEyesShaderHook), nameof(LivingEyesShaderHook.FragmentBodyPostfix)), null, null);
             });
 
-            Try("CharacterContent.Build (enable native SwayPalette Bank 1 for virtual eye/lid slots)", () =>
+            Try("CharacterContent.Build (enable native SwayPalette Bank 1 for virtual eye/lid slots + clear LEAF thread state)", () =>
             {
                 var m = AccessTools.Method(typeof(CharacterContent), nameof(CharacterContent.Build), new[] { typeof(Meitou.Data.Characters.CharacterAppearance) })
                     ?? throw new MissingMethodException("CharacterContent.Build(CharacterAppearance)");
-                h.Patch(m, null, new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.BuildAssetPostfix)), null, null);
+                h.Patch(
+                    m,
+                    null,
+                    new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.BuildAssetPostfix)),
+                    null,
+                    new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.BuildFinalizer)));
+            });
+
+            Try("CharacterContent.BodyRig (track LEAF extended rig bone count after LEAF BodyRigPostfix)", () =>
+            {
+                var m = AccessTools.Method(typeof(CharacterContent), "BodyRig")
+                    ?? throw new MissingMethodException("CharacterContent.BodyRig");
+                var post = new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.BodyRigPostfix))
+                {
+                    priority = Priority.Last
+                };
+                h.Patch(m, null, post, null, null);
+            });
+
+            Try("CharacterContent.Mesh (keep LEAF body meshes on their own extended boneCount so eye Bank-1 slots never overlap LEAF cloth bones)", () =>
+            {
+                var m = AccessTools.Method(typeof(CharacterContent), "Mesh")
+                    ?? throw new MissingMethodException("CharacterContent.Mesh");
+                var pre = new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.MeshPrefix))
+                {
+                    priority = Priority.Last
+                };
+                h.Patch(m, pre, null, null, null);
             });
 
             Try("CharacterContent.PrepareMesh (auto-rig 3D eyeball domes & independent L/R eyelid rings)", () =>
