@@ -233,7 +233,7 @@ namespace KlsLivingEyes
 
     internal static unsafe class LivingEyesRuntime
     {
-        public const string Version = "0.4.5";
+        public static readonly string Version = typeof(LivingEyesRuntime).Assembly.GetName().Version.ToString(3);
 
         // Live runtime controls
         public static bool On = true;
@@ -260,6 +260,7 @@ namespace KlsLivingEyes
         public static long PortraitPerfApplied;
         public static long MorphedAssetsBound;
         public static long ClosedEyesActive;
+        public static long LeafClothYielded;
         public static float LastGameSpeed = 1.0f;
         public static double UsAvg, UsMax;
         public static string LastError = "";
@@ -332,6 +333,12 @@ namespace KlsLivingEyes
             try
             {
                 if (string.IsNullOrEmpty(folder)) return;
+                try
+                {
+                    KlsSkeleton.SkeletonFits.Load(Path.Combine(folder, "skeleton_fits.json"));
+                    LivingEyesShaderHook.FaceConstants = KlsSkeleton.SkeletonFits.Constants();
+                }
+                catch (Exception ex) { Log.Error("Skeleton placements: " + ex.Message); }
                 string cfgPath = Path.Combine(folder, "livingeyes_config.json");
                 if (!File.Exists(cfgPath)) return;
 
@@ -345,6 +352,9 @@ namespace KlsLivingEyes
                     BlinkGain = Math.Clamp(bgv, 0f, 2.0f);
                 if (r.TryGetProperty("glass_gain", out var glg) && glg.TryGetSingle(out var glv))
                     LivingEyesShaderHook.GlassGain = Math.Clamp(glv, 0f, 2.0f);
+                if (r.TryGetProperty("skeleton_slits", out var slits) &&
+                    (slits.ValueKind == JsonValueKind.True || slits.ValueKind == JsonValueKind.False))
+                    LivingEyesShaderHook.SkeletonSlits = slits.GetBoolean();
                 if (r.TryGetProperty("scorch_glow", out var sg) && sg.TryGetSingle(out var sgv))
                     LivingEyesShaderHook.ScorchGlowGain = Math.Clamp(sgv, 0f, 2.0f);
                 if (r.TryGetProperty("red_eye_boost", out var re) && re.TryGetSingle(out var rev))
@@ -427,43 +437,10 @@ namespace KlsLivingEyes
             && (uint)(bc + LivingEyesMath.RawSlotUpperLidR) < (uint)palCount
             && (uint)(bc + LivingEyesMath.RawSlotLowerLid) < (uint)palCount;
 
+        // AddMorph supplies the same resolved path that Mesh prepared. Filenames alone
+        // collide when two race mods each ship their own human_male.mesh.
         static EyeRigMetadata ResolveAssetRig(CharacterAsset asset)
-        {
-            if (asset == null || asset.Animal || asset.IsIcon || asset.Rig == null) return null;
-            int bc = asset.Rig.BoneCount;
-            if (AssetRigCache.TryGetValue(asset, out var cached))
-                return (cached != null && cached.BoneCount == bc) ? cached : null;
-
-            EyeRigMetadata found = null;
-            var app = asset.Appearance;
-            string bodyMesh = app?.BodyMesh;
-            if (!string.IsNullOrEmpty(bodyMesh))
-            {
-                if (LivingEyesMath.IsExcludedMeshPath(bodyMesh)) return null;
-                string key = NormalizePathKey(bodyMesh);
-                if (!RigByPath.TryGetValue((key, bc), out found))
-                {
-                    string fname = Path.GetFileName(key);
-                    if (!string.IsNullOrEmpty(fname)) RigByPath.TryGetValue((fname, bc), out found);
-                }
-            }
-            if (found == null && app?.Parts != null)
-            {
-                for (int i = 0; i < app.Parts.Count; i++)
-                {
-                    string pm = app.Parts[i]?.Mesh;
-                    if (string.IsNullOrEmpty(pm) || LivingEyesMath.IsExcludedMeshPath(pm)) continue;
-                    string key = NormalizePathKey(pm);
-                    if (RigByPath.TryGetValue((key, bc), out found)) break;
-                    string fname = Path.GetFileName(key);
-                    if (!string.IsNullOrEmpty(fname) && RigByPath.TryGetValue((fname, bc), out found)) break;
-                }
-            }
-
-            if (found != null && found.BoneCount == bc) AssetRigCache.AddOrUpdate(asset, found);
-            else found = null;
-            return found;
-        }
+            => AssetRigCache.TryGetValue(asset, out var rig) && rig.BoneCount == asset.Rig.BoneCount ? rig : null;
 
         static void WriteRestEyeSlots(Span<Matrix4x4> bones, int bc, int headBone)
         {
@@ -478,36 +455,133 @@ namespace KlsLivingEyes
 
         [ThreadStatic]
         static int _buildRigBoneCount;
+        [ThreadStatic]
+        static SkeletonRig _buildRig;
+        [ThreadStatic]
+        static bool _buildRigHasLeafCloth;
+
+        static volatile int _leafProbeState; // 0 = unknown, 1 = absent, 2 = loaded
+        static object _leafByRigTable;
+        static MethodInfo _leafByRigTryGetValue;
+        static FieldInfo _leafExtSegmentsField;
+
+        static bool EnsureLeafProbe()
+        {
+            // Probe once when character preparation starts, after mod initialization.
+            if (_leafProbeState != 0) return _leafProbeState == 2;
+            try
+            {
+                var asms = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < asms.Length; i++)
+                {
+                    var rigStore = asms[i].GetType("PZA.LEAF.Meitou.Cloth.RigStore", throwOnError: false);
+                    if (rigStore == null) continue;
+                    var fByRig = rigStore.GetField("ByRig", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    var table = fByRig?.GetValue(null);
+                    if (table != null)
+                    {
+                        var extType = asms[i].GetType("PZA.LEAF.Meitou.Cloth.ExtRig", throwOnError: false);
+                        _leafByRigTable = table;
+                        _leafByRigTryGetValue = table.GetType().GetMethod("TryGetValue");
+                        _leafExtSegmentsField = extType?.GetField("Segments", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    }
+                    _leafProbeState = 2;
+                    return true;
+                }
+                _leafProbeState = 1;
+            }
+            catch { return false; }
+            return false;
+        }
+
+        // Returns true ONLY when LEAF's ClothChar will drive cloth segments on this rig.
+        // LEAF 0.6.16 ClothChar checks bones.Length == ext.Rig.BoneCount (strict equality), so
+        // enabling SwayPalette on LEAF-cloth rigs causes ClothChar to refuse every step.
+        // LEAF hair/beads/glutes/chest/capes already accept doubled SwayPalette, so LEAF-hair-only
+        // rigs keep full Living Eyes blinking and gaze!
+        internal static bool HasLeafClothSegments(SkeletonRig rig)
+        {
+            if (rig == null || rig.BoneCount <= 30) return false;
+            if (!EnsureLeafProbe()) return false;
+            try
+            {
+                if (_leafByRigTable != null && _leafByRigTryGetValue != null && _leafExtSegmentsField != null)
+                {
+                    var args = new object[] { rig, null };
+                    if (_leafByRigTryGetValue.Invoke(_leafByRigTable, args) is bool found && found && args[1] != null)
+                    {
+                        if (_leafExtSegmentsField.GetValue(args[1]) is Array segs)
+                            return segs.Length > 0;
+                    }
+                    return false;
+                }
+            }
+            catch { }
+
+            try
+            {
+                var byHandle = rig.ByHandle;
+                int bc = Math.Min(rig.BoneCount, byHandle?.Length ?? 0);
+                for (int b = 30; b < bc; b++)
+                {
+                    string name = byHandle[b]?.Name;
+                    if (string.IsNullOrEmpty(name)) continue;
+                    if (name.StartsWith("LEAF_cloth_", StringComparison.OrdinalIgnoreCase)
+                        || (name.StartsWith("LEAF_chain_", StringComparison.OrdinalIgnoreCase)
+                            && !name.StartsWith("LEAF_chain_okr_", StringComparison.OrdinalIgnoreCase)))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
 
         // Runs at Priority.Last after LEAF's BodyRigPostfix so we see the final extended rig bone count (e.g. 63).
         public static void BodyRigPostfix(SkeletonRig __result)
         {
             _buildRigBoneCount = __result != null ? __result.BoneCount : 0;
+            _buildRig = __result;
+            _buildRigHasLeafCloth = HasLeafClothSegments(__result);
         }
 
         public static Exception BuildFinalizer(Exception __exception)
         {
             _buildRigBoneCount = 0;
+            _buildRig = null;
+            _buildRigHasLeafCloth = false;
             return __exception;
         }
 
         // Runs at Priority.Last after LEAF's R2 Mesh prefix. LEAF reduces non-cloth meshes (including the body mesh)
         // back to ext.Nb (30) to share the 30-bone body copy, which would make a 63-bone LEAF wearer read Bank-1 eye
-        // slots 36/41/49/52/57 right out of LEAF's cloth bones [30..62]! Restoring boneCount = _buildRigBoneCount
-        // for the body mesh ONLY gives LEAF wearers their own separate cached body mesh with eye Bank-1 slots at
-        // [bc + 6/11/19/22/27] (completely past all LEAF cloth bones) or unrigged Bank-0 if bc > MaxSupportedRigBones!
+        // slots 36/41/49/52/57 right out of LEAF's cloth bones [30..62]!
+        // - For LEAF-cloth wearers: isolate on boneCount=255 (strictly Bank-0, >124 and >TimeLightBounce's 126) so
+        //   SwayPalette stays off and LEAF ClothChar runs with zero refused frames.
+        // - For LEAF-hair/beads/glutes-only wearers: restore boneCount=rigBc so eye Bank-1 slots sit safely past all
+        //   LEAF hair bones and both LEAF hair and Living Eyes run at 100%!
         public static void MeshPrefix(string path, ref int? boneCount, bool icon, bool worn, GearSway.Bake? sway)
         {
             if (worn || icon || sway.HasValue) return;
             int rigBc = _buildRigBoneCount;
-            if (rigBc <= 30 || !boneCount.HasValue || boneCount.Value > 30) return;
+            if (rigBc <= 30 || !boneCount.HasValue) return;
             if (string.IsNullOrEmpty(path) || LivingEyesMath.IsExcludedMeshPath(path)) return;
+            if (_buildRigHasLeafCloth)
+            {
+                boneCount = 255;
+                return;
+            }
+            if (boneCount.Value > 30) return;
             boneCount = rigBc;
         }
 
         public static void BuildAssetPostfix(CharacterAsset __result)
         {
             if (__result == null || __result.Animal || __result.IsIcon || __result.Rig == null) return;
+            if (ReferenceEquals(_buildRig, __result.Rig) ? _buildRigHasLeafCloth : HasLeafClothSegments(__result.Rig))
+            {
+                System.Threading.Interlocked.Increment(ref LeafClothYielded);
+                return;
+            }
             int bc = __result.Rig.BoneCount;
             if (bc >= 28 && bc <= LivingEyesMath.MaxSupportedRigBones)
                 __result.SwayPalette = true;
@@ -526,13 +600,6 @@ namespace KlsLivingEyes
                 if (!_bound || __result == null || !boneCount.HasValue || icon || worn || sway.HasValue) return;
                 int bc = boneCount.Value;
                 if (bc < 28 || bc > LivingEyesMath.MaxSupportedRigBones) return;
-                if (!string.IsNullOrEmpty(path))
-                {
-                    string np = path.Replace('\\', '/');
-                    if (np.IndexOf("/cache/meitou/", StringComparison.OrdinalIgnoreCase) >= 0
-                        || np.IndexOf(".leafbody.", StringComparison.OrdinalIgnoreCase) >= 0)
-                        return;
-                }
                 if (LivingEyesMath.IsExcludedMeshPath(path)) return;
 
                 var prepMesh = _gPreparedMesh(__result);
@@ -583,8 +650,6 @@ namespace KlsLivingEyes
                 {
                     string key = NormalizePathKey(path);
                     RigByPath[(key, bc)] = bestRig;
-                    string fn = Path.GetFileName(key);
-                    if (!string.IsNullOrEmpty(fn)) RigByPath[(fn, bc)] = bestRig;
                 }
                 else
                 {
@@ -601,13 +666,14 @@ namespace KlsLivingEyes
         // Harmony Postfix on CharacterContent.AddMorph(CharacterAsset asset, CharacterAppearance c, LoadedMesh body, string bodyPath)
         // Computes each character's exact Kenshi face-slider morphed eyeball sphere centers so eye/lid rotations
         // stay 100% locked inside their real eye sockets regardless of custom face morphs!
-        public static void AddMorphPostfix(CharacterAsset asset, CharacterAppearance c)
+        public static void AddMorphPostfix(CharacterAsset asset, CharacterAppearance c, string bodyPath)
         {
             try
             {
-                if (asset == null || asset.Morph == null || c == null) return;
-                var rig = ResolveAssetRig(asset);
-                if (rig == null) return;
+                if (asset?.Rig == null || asset.Animal || asset.IsIcon || string.IsNullOrEmpty(bodyPath)) return;
+                if (!RigByPath.TryGetValue((NormalizePathKey(bodyPath), asset.Rig.BoneCount), out var rig)) return;
+                AssetRigCache.AddOrUpdate(asset, rig);
+                if (asset.Morph == null || c == null) return;
                 var poses = asset.Morph.Poses;
                 if (poses == null) return;
 
@@ -740,17 +806,19 @@ namespace KlsLivingEyes
             catch { return 0L; }
         }
 
+        static object _closedSnapshot;
+        static long _closedTick;
+
         static void RefreshClosedEyeKeys()
         {
-            ClosedEyeKeys.Clear();
             var host = _host;
-            var chars = host?.Session?.CurrentSnapshot?.Characters;
-            if (chars == null)
-            {
-                _hasHostSnapshot = false;
-                return;
-            }
-            _hasHostSnapshot = true;
+            var snapshot = RagdollCloseEyes && On ? host?.Session?.CurrentSnapshot : null;
+            if (ReferenceEquals(snapshot, _closedSnapshot) && (snapshot == null || snapshot.Tick == _closedTick)) return;
+            _closedSnapshot = null;
+            ClosedEyeKeys.Clear();
+            var chars = snapshot?.Characters;
+            _hasHostSnapshot = chars != null;
+            if (chars == null) return;
             for (int i = 0; i < chars.Count; i++)
             {
                 var c = chars[i];
@@ -767,11 +835,12 @@ namespace KlsLivingEyes
                     long dk = DrawKeyCompat(host, c.Id);
                     if (dk != 0L)
                     {
-                        ClosedEyeKeys.Add(dk);
                         ClosedEyeKeys.Add(dk & ~(1L << 56));
                     }
                 }
             }
+            _closedTick = snapshot.Tick;
+            _closedSnapshot = snapshot;
         }
 
         public static void RecordDrawsPrefix(in ViewConstants view)
@@ -787,7 +856,7 @@ namespace KlsLivingEyes
         {
             if (!_bound || ren == null || index < 0) return;
             var liveArr = _gLive(ren);
-            if (liveArr == null || index >= liveArr.Length) return;
+            if (liveArr == null || index >= liveArr.Length || index >= _gLiveCount(ren)) return;
             var asset = _gLiveAssetAt(liveArr, index);
             if (asset == null || asset.Animal || asset.IsIcon || asset.Rig == null) return;
             int bc = asset.Rig.BoneCount;
@@ -799,10 +868,10 @@ namespace KlsLivingEyes
 
             var span = new Span<Matrix4x4>((void*)gpuBuf.Pointer, palCount);
             var rig = ResolveAssetRig(asset);
-            int headBone = rig != null ? rig.HeadBoneIndex : Math.Min(LivingEyesMath.DefaultHeadBone, bc - 1);
-            if ((uint)headBone >= (uint)bc) return;
+            if (!RigFitsPalette(rig, bc, palCount)) return;
+            int headBone = rig.HeadBoneIndex;
 
-            if (RigFitsPalette(rig, bc, palCount) && On)
+            if (On)
             {
                 GetEyeCenters(asset, rig, out var leftC, out var rightC);
                 float yL = 0f, yR = 0f, pL = -0.02f, pR = -0.02f, bL = 0f, bR = 0f, lowBoost = 0f;
@@ -876,7 +945,7 @@ namespace KlsLivingEyes
                     }
 
                     bool portraitClosed = RagdollCloseEyes && (
-                        (rawKey != 0L && (ClosedEyeKeys.Contains(rawKey) || ClosedEyeKeys.Contains(rawKey & ~(1L << 56))))
+                        (rawKey != 0L && ClosedEyeKeys.Contains(rawKey & ~(1L << 56)))
                         || (eState != null && eState.Ctrl.RagdollClose > 0.5f));
                     if (portraitClosed)
                     {
@@ -958,8 +1027,7 @@ namespace KlsLivingEyes
 
                 double nowSim = _gMotionSeconds(__instance);
                 double nowWall = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-                if (RagdollCloseEyes) RefreshClosedEyeKeys();
-                else ClosedEyeKeys.Clear();
+                RefreshClosedEyeKeys();
                 int steppedThisFrame = 0;
                 int closedThisFrame = 0;
 
@@ -983,9 +1051,8 @@ namespace KlsLivingEyes
                         : Span<Matrix4x4>.Empty;
 
                     var rig = ResolveAssetRig(asset);
-                    if (!RigFitsPalette(rig, bc, palCount)) rig = null;
-                    int headBone = rig != null ? rig.HeadBoneIndex : Math.Min(LivingEyesMath.DefaultHeadBone, bc - 1);
-                    if ((uint)headBone >= (uint)bc) continue;
+                    if (!RigFitsPalette(rig, bc, palCount)) continue;
+                    int headBone = rig.HeadBoneIndex;
 
                     // ALWAYS restore our 5 Bank-1 eye/lid slots to the FINAL Head bone first!
                     // Protects 100% against KlsBodyPhysics / GearSway Bank-0->Bank-1 copy (L Toe0Nub / Prop1 / Prop2)!
@@ -997,7 +1064,7 @@ namespace KlsLivingEyes
                     if (sBones != null && sBones.Length >= bc * 2)
                         WriteRestEyeSlots(sBones, bc, headBone);
 
-                    if (rig == null || !On || state == null) continue;
+                    if (!On || state == null) continue;
                     if (_gStateOffScreen(state)) continue;
 
                     var eState = CharStates.GetValue(state, static _ =>
@@ -1091,7 +1158,7 @@ namespace KlsLivingEyes
 
                         if (!hasTarget && CameraGlances)
                         {
-                            double camAge = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency - _lastCameraStamp;
+                            double camAge = nowWall - _lastCameraStamp;
                             if (camAge < 0.5)
                             {
                                 Vector3 dc = _lastCameraEye - headPos;
@@ -1107,7 +1174,7 @@ namespace KlsLivingEyes
 
                     bool isCarriedAnchor = _gLiveAnchorAt != null && _gLiveAnchorAt(liveArr, i).HasValue;
                     bool isInBed = _gLiveUnitMoveAt != null && _gLiveUnitMoveAt(liveArr, i);
-                    bool isSimClosed = rawKey != 0L && (ClosedEyeKeys.Contains(rawKey) || ClosedEyeKeys.Contains(rawKey & ~(1L << 56)));
+                    bool isSimClosed = rawKey != 0L && ClosedEyeKeys.Contains(rawKey & ~(1L << 56));
                     // Only use PosedRagdoll fallback when no simulation snapshot is available (avoids closing eyes on
                     // awake crawling Torso Squad characters or crippled-arm fighters with partial-limb ragdolls!).
                     bool isRagdollFallback = !_hasHostSnapshot && _gStateRagdoll(state) != null;
@@ -1201,23 +1268,10 @@ namespace KlsLivingEyes
                         blkR = MathF.Max(blkR, fb);
                     }
 
-                    LivingEyesMath.ComputeEyeAndLidMatrices(
-                        rig,
-                        in headSkin,
-                        leftC,
-                        rightC,
-                        yawL,
-                        yawR,
-                        pitchL,
-                        pitchR,
-                        blkL,
-                        blkR,
-                        Preset.LidFollowGazeGain,
-                        out var eyeLMat,
-                        out var eyeRMat,
-                        out var upLidLMat,
-                        out var upLidRMat,
-                        out var lowLidMat,
+                    // Both palettes use the same eye pose with a different head transform.
+                    LivingEyesMath.ComputeLocalEyeAndLidMatrices(rig, leftC, rightC,
+                        yawL, yawR, pitchL, pitchR, blkL, blkR, Preset.LidFollowGazeGain,
+                        out var eyeL, out var eyeR, out var upL, out var upR, out var low,
                         lowerLidBoost: eState.Ctrl.LowerLidBoost);
 
                     int sEyeL = bc + LivingEyesMath.RawSlotEyeL;
@@ -1225,47 +1279,28 @@ namespace KlsLivingEyes
                     int sUpL = bc + LivingEyesMath.RawSlotUpperLidL;
                     int sUpR = bc + LivingEyesMath.RawSlotUpperLidR;
                     int sLow = bc + LivingEyesMath.RawSlotLowerLid;
-
-                    if ((uint)sEyeL < (uint)span.Length) span[sEyeL] = eyeLMat;
-                    if ((uint)sEyeR < (uint)span.Length) span[sEyeR] = eyeRMat;
-                    if ((uint)sUpL < (uint)span.Length) span[sUpL] = upLidLMat;
-                    if ((uint)sUpR < (uint)span.Length) span[sUpR] = upLidRMat;
-                    if ((uint)sLow < (uint)span.Length) span[sLow] = lowLidMat;
-
+                    // RigFitsPalette checked all five indices before we touched either buffer.
+                    span[sEyeL] = eyeL * headSkin;
+                    span[sEyeR] = eyeR * headSkin;
+                    span[sUpL] = upL * headSkin;
+                    span[sUpR] = upR * headSkin;
+                    span[sLow] = low * headSkin;
                     if (hasPrev)
                     {
-                        LivingEyesMath.ComputeEyeAndLidMatrices(
-                            rig,
-                            in prevSpan[headBone],
-                            leftC,
-                            rightC,
-                            yawL,
-                            yawR,
-                            pitchL,
-                            pitchR,
-                            blkL,
-                            blkR,
-                            Preset.LidFollowGazeGain,
-                            out var pEyeL,
-                            out var pEyeR,
-                            out var pUpL,
-                            out var pUpR,
-                            out var pLow,
-                            lowerLidBoost: eState.Ctrl.LowerLidBoost);
-                        if ((uint)sEyeL < (uint)prevSpan.Length) prevSpan[sEyeL] = pEyeL;
-                        if ((uint)sEyeR < (uint)prevSpan.Length) prevSpan[sEyeR] = pEyeR;
-                        if ((uint)sUpL < (uint)prevSpan.Length) prevSpan[sUpL] = pUpL;
-                        if ((uint)sUpR < (uint)prevSpan.Length) prevSpan[sUpR] = pUpR;
-                        if ((uint)sLow < (uint)prevSpan.Length) prevSpan[sLow] = pLow;
+                        var prevHead = prevSpan[headBone];
+                        prevSpan[sEyeL] = eyeL * prevHead;
+                        prevSpan[sEyeR] = eyeR * prevHead;
+                        prevSpan[sUpL] = upL * prevHead;
+                        prevSpan[sUpR] = upR * prevHead;
+                        prevSpan[sLow] = low * prevHead;
                     }
-
                     if (sBones != null && sBones.Length >= bc * 2)
                     {
-                        if ((uint)sEyeL < (uint)sBones.Length) sBones[sEyeL] = eyeLMat;
-                        if ((uint)sEyeR < (uint)sBones.Length) sBones[sEyeR] = eyeRMat;
-                        if ((uint)sUpL < (uint)sBones.Length) sBones[sUpL] = upLidLMat;
-                        if ((uint)sUpR < (uint)sBones.Length) sBones[sUpR] = upLidRMat;
-                        if ((uint)sLow < (uint)sBones.Length) sBones[sLow] = lowLidMat;
+                        sBones[sEyeL] = span[sEyeL];
+                        sBones[sEyeR] = span[sEyeR];
+                        sBones[sUpL] = span[sUpL];
+                        sBones[sUpR] = span[sUpR];
+                        sBones[sLow] = span[sLow];
                     }
 
                     steppedThisFrame++;
@@ -1362,6 +1397,7 @@ namespace KlsLivingEyes
                 ragdoll_close = RagdollCloseEyes,
                 camera_glances = CameraGlances,
                 shader_patched = LivingEyesShaderHook.FragmentPatched,
+                skeleton_slits = LivingEyesShaderHook.SkeletonSlits,
                 red_eye_boost = LivingEyesShaderHook.RedEyeBoost,
                 meshes_rigged = MeshesRigged,
                 eyeball_verts = EyeballVertsRigged,
@@ -1369,6 +1405,8 @@ namespace KlsLivingEyes
                 meshes_skipped = MeshesSkipped,
                 morphed_assets = MorphedAssetsBound,
                 closed_eyes = ClosedEyesActive,
+                leaf_detected = _leafProbeState == 2,
+                leaf_cloth_yielded = LeafClothYielded,
                 game_speed = Math.Round(LastGameSpeed, 2),
                 stepped = CharactersStepped,
                 portraits = PortraitsSynced,

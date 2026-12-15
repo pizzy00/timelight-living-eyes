@@ -21,16 +21,66 @@ internal static class Program
 
     static int Main()
     {
-        Console.WriteLine("=== KLS Living Eyes 0.4.2 Verification Suite ===");
+        Console.WriteLine("=== KLS Living Eyes Verification Suite ===");
 
         TestBank1SlotDisjointness();
         TestBlinkAndSaccadeKinematics();
         TestWastelandEyeQuirks();
+        TestMorphAndPoseRegressions();
         TestShaderHookAgainstRealMeitouClient();
         TestRealKenshiRaceMeshes();
 
         Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
+    }
+
+    static void TestMorphAndPoseRegressions()
+    {
+        Check(LivingEyesMath.IsExcludedMeshPath(@"cache\meitou\chest.mesh")
+            && LivingEyesMath.IsExcludedMeshPath("body.LEAFBODY.1.mesh"), "Skip generated LEAF meshes before rigging");
+        var rig = CreateTestHumanoidRig();
+        var center = rig.LeftEye.Center;
+        var shift = new Vector3(0.28f, -0.17f, 0.09f);
+        var deltas = new Vector4[64];
+        rig.LeftEyeVerts = new (Vector3, int)[64];
+        for (int i = 0; i < deltas.Length; i++)
+        {
+            var dir = Vector3.Normalize(new Vector3(MathF.Cos(i), MathF.Sin(i), 0.1f + i * 0.03f));
+            var offset = rig.LeftEye.Radius * dir;
+            rig.LeftEyeVerts[i] = (center + offset, i + 1);
+            deltas[i] = new Vector4(shift + 0.65f * offset, 0f);
+        }
+        LivingEyesMath.ComputeMorphedEyeCenters(rig, deltas, out var fitL, out var fitR);
+        Check(Vector3.Distance(fitL, center + shift) < 0.0001f && fitR == rig.RightEye.Center,
+            "Scaled and shifted dome preserves its pivot independently of the other eye");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 32; i++)
+            LivingEyesMath.ComputeMorphedEyeCenters(rig, deltas, out _, out _);
+        Check(GC.GetAllocatedBytesForCurrentThread() == before, "64-vertex eye refits allocate no managed memory");
+        Array.Fill(deltas, new Vector4(float.MaxValue, 1, 1, 0));
+        LivingEyesMath.ComputeMorphedEyeCenters(rig, deltas, out fitL, out _);
+        Check(fitL == center, "Overflowing dome deltas fall back to the bind pivot");
+        var translate = new Vector3(0f, 0f, 0.02f);
+        bool matches = true;
+        foreach (float yaw in new[] { -0.43f, 0f, 0.32f })
+        {
+            var rot = Matrix4x4.CreateRotationX(0.53f) * Matrix4x4.CreateRotationY(yaw);
+            var reference = Matrix4x4.CreateTranslation(-center) * rot * Matrix4x4.CreateTranslation(center + translate);
+            var actual = LivingEyesMath.BuildBindPivotRotation(center, yaw, 0.53f, translate);
+            foreach (var pt in new[] { center, center + Vector3.UnitX, center + Vector3.UnitZ })
+                matches &= Vector3.Distance(Vector3.Transform(pt, reference), Vector3.Transform(pt, actual)) < 0.00001f;
+        }
+        Check(matches, "Fast pivot transform matches the original matrix composition for eyes and lids");
+
+        var st = new CharacterEyeController { Initialized = true };
+        var preset = LivingEyesMath.GetPreset("realistic");
+        void Step(float dt, bool carried) => LivingEyesMath.StepController(
+            ref st, rig, in preset, dt, 1, 1, false, Vector3.Zero, Vector3.UnitZ, Vector3.UnitY,
+            Vector3.UnitX, Vector3.Zero, carried, true, 42u, allowNaturalQuirks: false);
+        Step(0f, true);
+        Check(st.BlinkLeft == 1f && st.BlinkRight == 1f, "Already-visible character closes both eyes on paused carry");
+        for (int i = 0; i < 60; i++) Step(1f / 60f, false);
+        Check(st.RagdollClose < 0.01f, "Awake character releases forced closure after being put down");
     }
 
     static void TestBank1SlotDisjointness()
@@ -389,6 +439,10 @@ internal static class Program
             && patched.Contains("klsLens", StringComparison.Ordinal)
             && patched.Contains("klsRedBase = 0.65", StringComparison.Ordinal),
             "Patched GLSL contains Scorchlander klsEyeGlow + Glass Cornea + Red-Eye Vascularity + Skeleton klsLens");
+        Check(patched.Split("float klsSignal = vColour.w").Length == 2, "Skeleton slits installed once");
+        LivingEyesShaderHook.SkeletonSlits = false;
+        Check(!LivingEyesShaderHook.PatchFragmentBodyGlsl(src).Contains("float klsSignal = vColour.w"), "Skeleton slits disabled");
+        LivingEyesShaderHook.SkeletonSlits = true;
         string patched2 = LivingEyesShaderHook.PatchFragmentBodyGlsl(patched);
         Check(ReferenceEquals(patched2, patched), "Shader patch is 100% idempotent");
         // Verify brace balance preserved!

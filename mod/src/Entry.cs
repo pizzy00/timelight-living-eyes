@@ -85,7 +85,8 @@ namespace KlsLivingEyes
                     ?? throw new MissingMethodException("CharacterContent.BodyRig");
                 var post = new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.BodyRigPostfix))
                 {
-                    priority = Priority.Last
+                    priority = Priority.Last,
+                    after = new[] { "pza.leaf" }
                 };
                 h.Patch(m, null, post, null, null);
             });
@@ -96,7 +97,8 @@ namespace KlsLivingEyes
                     ?? throw new MissingMethodException("CharacterContent.Mesh");
                 var pre = new HarmonyMethod(typeof(LivingEyesRuntime), nameof(LivingEyesRuntime.MeshPrefix))
                 {
-                    priority = Priority.Last
+                    priority = Priority.Last,
+                    after = new[] { "pza.leaf", "timelight-bounce" }
                 };
                 h.Patch(m, pre, null, null, null);
             });

@@ -271,7 +271,8 @@ namespace KlsLivingEyes
         {
             if (string.IsNullOrEmpty(path)) return false;
             string p = path.Replace('\\', '/').ToLowerInvariant();
-            if (p.Contains("/robot/") || p.Contains("robot_") || p.Contains("skeleton_mk")
+            if (p.StartsWith("cache/meitou/", StringComparison.Ordinal) || p.Contains("/cache/meitou/")
+                || p.Contains(".leafbody.") || p.Contains("/robot/") || p.Contains("robot_") || p.Contains("skeleton_mk")
                 || p.Contains("/animal/") || p.Contains("/hair/") || p.Contains("haircut")
                 || p.Contains("beard") || p.Contains("helmet") || p.Contains("armour") || p.Contains("armor")
                 || p.Contains("clothing") || p.Contains("weapon") || p.Contains("stump")
@@ -313,44 +314,48 @@ namespace KlsLivingEyes
             for (int i = 0; i < n; i++) mean += pts[i];
             mean /= n;
 
-            double[,] A = new double[4, 5];
+            // A fixed 4 x 5 augmented matrix, reused for every vertex of this dome.
+            Span<double> a = stackalloc double[20];
+            a.Clear();
+            Span<double> row = stackalloc double[4];
+            row[3] = 1.0;
             for (int i = 0; i < n; i++)
             {
                 Vector3 q = pts[i] - mean;
                 double x = 2.0 * q.X, y = 2.0 * q.Y, z = 2.0 * q.Z, rhs = q.X * q.X + q.Y * q.Y + q.Z * q.Z;
-                double[] row = { x, y, z, 1.0 };
+                row[0] = x; row[1] = y; row[2] = z;
                 for (int r = 0; r < 4; r++)
                 {
-                    for (int c = 0; c < 4; c++) A[r, c] += row[r] * row[c];
-                    A[r, 4] += row[r] * rhs;
+                    for (int c = 0; c < 4; c++) a[r * 5 + c] += row[r] * row[c];
+                    a[r * 5 + 4] += row[r] * rhs;
                 }
             }
 
             for (int col = 0; col < 4; col++)
             {
                 int piv = col;
-                double best = Math.Abs(A[col, col]);
+                double best = Math.Abs(a[col * 5 + col]);
                 for (int r = col + 1; r < 4; r++)
                 {
-                    double v = Math.Abs(A[r, col]);
+                    double v = Math.Abs(a[r * 5 + col]);
                     if (v > best) { best = v; piv = r; }
                 }
                 if (best < 1e-10) return false;
                 if (piv != col)
                 {
-                    for (int c = col; c < 5; c++) (A[col, c], A[piv, c]) = (A[piv, c], A[col, c]);
+                    for (int c = col; c < 5; c++) (a[col * 5 + c], a[piv * 5 + c]) = (a[piv * 5 + c], a[col * 5 + c]);
                 }
-                double inv = 1.0 / A[col, col];
-                for (int c = col; c < 5; c++) A[col, c] *= inv;
+                double inv = 1.0 / a[col * 5 + col];
+                for (int c = col; c < 5; c++) a[col * 5 + c] *= inv;
                 for (int r = 0; r < 4; r++)
                 {
                     if (r == col) continue;
-                    double f = A[r, col];
-                    for (int c = col; c < 5; c++) A[r, c] -= f * A[col, c];
+                    double f = a[r * 5 + col];
+                    for (int c = col; c < 5; c++) a[r * 5 + c] -= f * a[col * 5 + c];
                 }
             }
 
-            double cx = A[0, 4], cy = A[1, 4], cz = A[2, 4], d = A[3, 4];
+            double cx = a[4], cy = a[9], cz = a[14], d = a[19];
             double r2 = d + cx * cx + cy * cy + cz * cz;
             if (!double.IsFinite(r2) || r2 <= 1e-6) return false;
 
@@ -916,12 +921,9 @@ namespace KlsLivingEyes
             dt = Math.Clamp(dt, 0f, 0.1f);
             if (dt <= 1e-6f)
             {
-                if (isRagdollOrUnconscious && ragdollCloseEyes && st.RagdollClose > 0.5f)
-                {
-                    st.BlinkValue = MathF.Max(st.BlinkValue, st.RagdollClose);
-                    st.BlinkLeft = MathF.Max(st.BlinkLeft, st.RagdollClose);
-                    st.BlinkRight = MathF.Max(st.BlinkRight, st.RagdollClose);
-                }
+                // A snapshot can change while paused, even after this controller initialized.
+                if (isRagdollOrUnconscious && ragdollCloseEyes)
+                    st.RagdollClose = st.BlinkValue = st.BlinkLeft = st.BlinkRight = 1f;
                 return;
             }
 
@@ -1186,10 +1188,11 @@ namespace KlsLivingEyes
 
         public static Matrix4x4 BuildBindPivotRotation(Vector3 pivot, float yawRad, float pitchRad, Vector3 extraTranslate = default)
         {
-            Matrix4x4 rot = Matrix4x4.CreateRotationX(pitchRad) * Matrix4x4.CreateRotationY(yawRad);
-            return Matrix4x4.CreateTranslation(-pivot)
-                 * rot
-                 * Matrix4x4.CreateTranslation(pivot + extraTranslate);
+            // For row vectors the translation is pivot + offset - pivot * R.
+            var rot = Matrix4x4.CreateRotationX(pitchRad);
+            if (yawRad != 0f) rot *= Matrix4x4.CreateRotationY(yawRad);
+            rot.Translation = pivot + extraTranslate - Vector3.TransformNormal(pivot, rot);
+            return rot;
         }
 
         /// <summary>
@@ -1207,6 +1210,9 @@ namespace KlsLivingEyes
             rightCenter = rig.RightEye.Center;
             if (baseDeltas.IsEmpty) return;
 
+            static Vector3 SafeFallback(Vector3 center, Vector3 delta)
+                => delta.LengthSquared() <= 1.25f * 1.25f ? center + delta : center;
+
             static Vector3 ComputeSingleCenter(
                 Vector3 bindCenter,
                 float bindRadius,
@@ -1217,7 +1223,9 @@ namespace KlsLivingEyes
                 // Prefer exact morphed-dome sphere fit when vertex geometry is available (handles both translation & scaling!)
                 if (eyeVerts != null && eyeVerts.Length >= 8)
                 {
-                    var pts = new Vector3[eyeVerts.Length];
+                    Span<Vector3> pts = eyeVerts.Length <= 256
+                        ? stackalloc Vector3[eyeVerts.Length]
+                        : new Vector3[eyeVerts.Length];
                     Vector3 deltaSum = Vector3.Zero;
                     int morphedCnt = 0;
                     for (int i = 0; i < eyeVerts.Length; i++)
@@ -1250,7 +1258,7 @@ namespace KlsLivingEyes
                         return fitC;
                     }
                     // Fallback: average delta over ALL dome vertices (including unmorphed = 0)
-                    return bindCenter + deltaSum / eyeVerts.Length;
+                    return SafeFallback(bindCenter, deltaSum / eyeVerts.Length);
                 }
 
                 if (morphSlots != null && morphSlots.Length > 0)
@@ -1270,7 +1278,7 @@ namespace KlsLivingEyes
                             }
                         }
                     }
-                    if (cnt > 0) return bindCenter + sum / cnt;
+                    if (cnt > 0) return SafeFallback(bindCenter, sum / cnt);
                 }
                 return bindCenter;
             }
@@ -1318,6 +1326,34 @@ namespace KlsLivingEyes
             out Matrix4x4 lowerLidMat,
             float lowerLidBoost = 0f)
         {
+            ComputeLocalEyeAndLidMatrices(rig, leftPivot, rightPivot, yawL, yawR, pitchL, pitchR,
+                blinkL, blinkR, lidFollowGazeGain, out eyeLMat, out eyeRMat,
+                out upperLidLMat, out upperLidRMat, out lowerLidMat, lowerLidBoost);
+            eyeLMat *= headSkin;
+            eyeRMat *= headSkin;
+            upperLidLMat *= headSkin;
+            upperLidRMat *= headSkin;
+            lowerLidMat *= headSkin;
+        }
+
+        internal static void ComputeLocalEyeAndLidMatrices(
+            EyeRigMetadata rig,
+            Vector3 leftPivot,
+            Vector3 rightPivot,
+            float yawL,
+            float yawR,
+            float pitchL,
+            float pitchR,
+            float blinkL,
+            float blinkR,
+            float lidFollowGazeGain,
+            out Matrix4x4 eyeLMat,
+            out Matrix4x4 eyeRMat,
+            out Matrix4x4 upperLidLMat,
+            out Matrix4x4 upperLidRMat,
+            out Matrix4x4 lowerLidMat,
+            float lowerLidBoost = 0f)
+        {
             float clampY = rig.MaxYawRad * 1.6f;
             float clampP = rig.MaxPitchRad * 1.6f;
             float yL = float.IsFinite(yawL) ? Math.Clamp(yawL, -clampY, clampY) : 0f;
@@ -1328,8 +1364,8 @@ namespace KlsLivingEyes
             float bR = float.IsFinite(blinkR) ? Math.Clamp(blinkR, -0.25f, 1.06f) : 0f;
             float lBoost = float.IsFinite(lowerLidBoost) ? Math.Clamp(lowerLidBoost, -0.15f, 0.85f) : 0f;
 
-            eyeLMat = BuildBindPivotRotation(leftPivot, yL, pL) * headSkin;
-            eyeRMat = BuildBindPivotRotation(rightPivot, yR, pR) * headSkin;
+            eyeLMat = BuildBindPivotRotation(leftPivot, yL, pL);
+            eyeRMat = BuildBindPivotRotation(rightPivot, yR, pR);
 
             float gazeLidL = pL * lidFollowGazeGain * (1f - MathF.Max(0f, bL) * 0.85f);
             float gazeLidR = pR * lidFollowGazeGain * (1f - MathF.Max(0f, bR) * 0.85f);
@@ -1346,9 +1382,9 @@ namespace KlsLivingEyes
             Vector3 clrLow = new Vector3(0f, 0f, rig.BlinkZForward * 0.35f * Math.Clamp(effLow, 0f, 1.15f));
 
             Vector3 midPivot = 0.5f * (leftPivot + rightPivot);
-            upperLidLMat = BuildBindPivotRotation(leftPivot, 0f, upAngL, clrL) * headSkin;
-            upperLidRMat = BuildBindPivotRotation(rightPivot, 0f, upAngR, clrR) * headSkin;
-            lowerLidMat = BuildBindPivotRotation(midPivot, 0f, lowAng, clrLow) * headSkin;
+            upperLidLMat = BuildBindPivotRotation(leftPivot, 0f, upAngL, clrL);
+            upperLidRMat = BuildBindPivotRotation(rightPivot, 0f, upAngR, clrR);
+            lowerLidMat = BuildBindPivotRotation(midPivot, 0f, lowAng, clrLow);
         }
 
         // Canonical mood codes matching KlsLipSync.EmotionKind (0..15) so both mods stay 100% decoupled.

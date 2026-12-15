@@ -1,8 +1,14 @@
-# TimeLight Living Eyes [MeitouClient Only] (v0.4.5)
+# TimeLight Living Eyes [MeitouClient Only] (v0.4.9)
 
-> **MeitouClient Only (Requires MeitouClient 0.26 - 0.27):** [MeitouClient](https://github.com/VlcekM/MeitouClient) is the open-source Kenshi engine. This is a C# code and Vulkan shader mod and does NOT work in stock Kenshi or RE_Kenshi.
+> **MeitouClient Only (Requires MeitouClient 0.28.x and 0.29.x):** [MeitouClient](https://github.com/VlcekM/MeitouClient) is the open-source Kenshi engine. This is a C# code and Vulkan shader mod and does NOT work in stock Kenshi or RE_Kenshi.
 >
-> **Showcase Note:** The sharper face skin detail visible in the comparison screenshots and video comes from our upcoming **TimeLight Hi-Res Characters** texture mod (releasing soon). This mod focuses on the eyeballs, glass-cornea shader, 3D eye movement, and blinking, and works cleanly on both vanilla textures and hi-res character texture packs.
+> **Showcase Note:** The sharper face skin detail visible in the comparison screenshots and video comes from the **TimeLight Hi-Res Characters** texture mod. This mod focuses on the eyeballs, glass-cornea shader, 3D eye movement, and blinking, and works cleanly on both vanilla textures and hi-res character texture packs.
+
+## Changes in v0.4.9
+
+- Custom races with identically named body meshes now use their own eye positions.
+- Characters close their eyes when picked up while paused. Invalid face-slider offsets fall back to the original eye position.
+- Eye fitting uses less temporary memory. The renderer reuses eye and lid rotations across the current and previous frames.
 
 ![TimeLight Living Eyes Before and After Swipe](docs/media/swipe.gif)
 
@@ -33,7 +39,7 @@ Modifies strictly the eyeball UV dome islands without altering face proportions,
 - **Zero Conflicts & Zero Save Footprint:** Composes cleanly with `TimeLight Eyelashes`, `TimeLight Bounce`, `KlsLipSync`, `PZA.LEAF`, and `GearSway`, and writes nothing to save files.
 
 ## Installation
-1. Download `KlsLivingEyes-v0.4.4.zip` from [Releases](https://github.com/pizzy00/timelight-living-eyes/releases) and extract the `KlsLivingEyes` folder into your Kenshi `mods/` directory.
+1. Download `KlsLivingEyes-v0.4.9.zip` from [Releases](https://github.com/pizzy00/timelight-living-eyes/releases) and extract the `KlsLivingEyes` folder into your Kenshi `mods/` directory.
 2. Enable `KlsLivingEyes.mod` in the MeitouClient launcher (after `KlsHiResCharacters.mod` if installed).
 3. Optional: copy `livingeyes_config.example.json` to `livingeyes_config.json` inside `mods/KlsLivingEyes/` to customize defaults.
 

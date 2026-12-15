@@ -6,6 +6,6 @@
   "assemblies": [
     "Meitou.Tests.dll"
   ],
-  "version": "0.4.4",
-  "gameVersion": ">=0.26.0 <0.28.0"
+  "version": "0.4.9",
+  "gameVersion": ">=0.28.0 <0.30.0"
 }

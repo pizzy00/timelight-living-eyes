@@ -31,6 +31,28 @@ namespace KlsLivingEyes
 
         static string F(float v) => v.ToString("0.0###", CultureInfo.InvariantCulture);
 
+        public static string FaceConstants = "";
+        public static bool SkeletonSlits = true;
+
+        static string BuildSkeletonEyes()
+        {
+            if (!SkeletonSlits) return "";
+            using var stream = typeof(LivingEyesShaderHook).Assembly.GetManifestResourceStream("KlsLivingEyes.SkeletonOptics.glsl");
+            if (stream == null) return "";
+            using var reader = new System.IO.StreamReader(stream);
+            return """
+                if (m.shading == 1u && flag(f, 8388608u) && (view.fogDistance >= 0.0 || view.fogDistance <= -1.5) &&
+                    ((vBlood.x > 17.69 && vBlood.x < 19.49 && abs(vBind.x) < 1.05 && vBind.z > 1.37) || vColour.w < -500.0)) {
+                    vec3 klsBind = vec3(vBind.x, vBlood.x, vBind.z);
+                    vec2 klsUv = uv;
+                    vec3 klsRight = normalize(vAxisX);
+                    vec3 klsUp = normalize(vColour.xyz);
+                    vec3 klsRay = vec3(dot(v,klsRight), dot(v,klsUp), dot(v,normalize(cross(klsRight,klsUp))));
+                    float klsSignal = vColour.w;
+                    vec3 klsBase = colour;
+                """ + "\n" + reader.ReadToEnd().Replace("// KLS_FACE_CONSTANTS", FaceConstants) + "\n    colour = klsBase;\n}\n";
+        }
+
         static string BuildGlassBlock() =>
             "// KLS Living Eyes 0.2.0: Optical Glass Cornea + Red-Eye Vascularity + Refractive Caustic + Scorchlander Glow + Skeleton Lens\n" +
             "            if (m.shading == 1u && uv.y < 0.0 && view.fogDistance > -4.5 && (view.fogDistance >= 0.0 || view.fogDistance <= -1.5)) {\n" +
@@ -94,6 +116,7 @@ namespace KlsLivingEyes
             "                    colour += klsLens * (vec3(0.16, 0.42, 0.48) * klsFres * 0.65 + vec3(0.95, 0.98, 1.0) * pow(klsNH, 320.0) * 1.25) * " + F(Math.Clamp(GlassGain, 0f, 2f)) + ";\n" +
             "                }\n" +
             "            }\n" +
+            BuildSkeletonEyes() +
             "            " + GlowAnchor;
 
         public static string PatchFragmentBodyGlsl(string glsl)
