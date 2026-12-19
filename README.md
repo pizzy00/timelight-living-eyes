@@ -1,8 +1,13 @@
-# TimeLight Living Eyes [MeitouClient Only] (v0.4.9)
+# TimeLight Living Eyes [MeitouClient Only] (v0.4.10)
 
-> **MeitouClient Only (Requires MeitouClient 0.28.x and 0.29.x):** [MeitouClient](https://github.com/VlcekM/MeitouClient) is the open-source Kenshi engine. This is a C# code and Vulkan shader mod and does NOT work in stock Kenshi or RE_Kenshi.
+> **MeitouClient Only (Requires official stable MeitouClient 0.28.x through 0.38.0 (`>=0.28.0 <0.39.0`)):** [MeitouClient](https://github.com/VlcekM/MeitouClient) is the open-source Kenshi engine. This is a C# code and Vulkan shader mod and does NOT work in stock Kenshi or RE_Kenshi.
 >
 > **Showcase Note:** The sharper face skin detail visible in the comparison screenshots and video comes from the **TimeLight Hi-Res Characters** texture mod. This mod focuses on the eyeballs, glass-cornea shader, 3D eye movement, and blinking, and works cleanly on both vanilla textures and hi-res character texture packs.
+
+## Changes in v0.4.10
+
+- Updated `gameVersion` compatibility range to `>=0.28.0 <0.39.0` for official stable **MeitouClient 0.38.0**.
+- Ships as a lightweight 76.8 KB code patch (`TimeLight_LivingEyes_CodePatch_v0.4.10_0380.zip`) to extract over `KlsLivingEyes-v0.4.9.zip` or Steam Workshop `3853873201` without re-downloading 259 MB of head textures.
 
 ## Changes in v0.4.9
 
